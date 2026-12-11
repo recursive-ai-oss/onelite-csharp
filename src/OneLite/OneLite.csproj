@@ -3,7 +3,7 @@
   <PropertyGroup>
     <!-- ShmAccessor.cs uses pointers over the mapped wal-index; NativeFile.cs uses LibraryImport, whose generated stubs need unsafe code. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Description>OneLite is a pure-managed, SQLite-compatible embedded SQL database for .NET: it reads and writes SQLite database, journal and WAL files and depends on nothing beyond the .NET base class library. $(PackageDescriptionNotice)</Description>
+    <Description>A SQLite-compatible embedded database in pure C#: it reads and writes the same database, journal and WAL files and behaves like SQLite 3.53.4, with no native library. Faster than native SQLite through Microsoft.Data.Sqlite on geometric mean, and it runs under NativeAOT, trimming and in the browser. $(PackageDescriptionNotice)</Description>
   </PropertyGroup>
 
   <ItemGroup>

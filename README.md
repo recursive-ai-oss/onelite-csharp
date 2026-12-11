@@ -1,65 +1,109 @@
 # OneLite
 
-OneLite is a pure-managed, SQLite-compatible embedded SQL database for .NET. It is written in C# on the base class library alone, with no native code, so it runs wherever .NET runs: trimmed and NativeAOT builds, and the browser.
+**A SQLite-compatible embedded database in pure C#: it reads and writes
+the same database, journal and WAL files and behaves like SQLite 3.53.4,
+passing 5,939,878 of 5,939,879 sqllogictest records, with no native
+library. On geometric
+mean it runs faster than native SQLite through Microsoft.Data.Sqlite,
+and it goes where native SQLite can't: NativeAOT, trimmed apps and the
+browser.** Opt-in extras keep files standard: concurrent writers,
+SQLCipher-compatible encryption, real async and a vector table.
 
-The goal is a drop-in for SQLite at four layers, behaving identically by default:
+[![NuGet](https://img.shields.io/nuget/v/RecursiveAI.OneLite)](https://www.nuget.org/packages/RecursiveAI.OneLite)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)](#install)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-- **File format.** Database, rollback journal, WAL and shared-memory files are read and written both ways, and can be used live beside `sqlite3` processes.
-- **SQL semantics.** Type affinity, collation, `NULL` handling, result text, result and extended codes, and error messages.
-- **C-API semantics.** Prepare and step, locking, busy handling, hooks.
-- **Extensions that live in files.** FTS3/4/5 and R*Tree.
+```csharp
+using RecursiveAI.OneLite;
 
-Improvements are opt-in and keep files standard: row-level `BEGIN CONCURRENT`, SQLCipher-4-compatible encryption, a resumable VM with sync and async drivers over a pluggable VFS, an exact-nearest-neighbour `vec` table, clearer errors, and a read-only forensic recovery API.
+await using var db = await Database.OpenAsync("app.db");     // a standard SQLite file; sqlite3 can open it too
+await db.ExecuteAsync($"create table if not exists dogs(id integer primary key, name text not null, age int)");
+await db.WriteAsync(async tx =>                                // one write transaction, committed on return
+{
+    await tx.ExecuteAsync($"insert into dogs(name, age) values ({"Cleo"}, {4})");
+    await tx.ExecuteAsync($"insert into dogs(name, age) values ({"Rex"}, {11})");
+});
 
-## Status
+int maxAge = 10;
+var young = await db.QueryAsync<Dog>($"select * from dogs where age < {maxAge}");   // {maxAge} is bound, never pasted into the SQL
+foreach (var d in young)
+    Console.WriteLine($"{d.Id} {d.Name} {d.Age}");                                  // 1 Cleo 4
 
-Version 1.0.0. The storage layer, the SQL engine, `RecursiveAI.OneLite.Data`, the happy-path API, FTS3/4/5, R*Tree, `vec0` (OneLite's own vector table: it follows sqlite-vec's SQL API but its files are not interchangeable with sqlite-vec's, see [docs/vec.md](docs/vec.md)), the backup API, SQLCipher-4-compatible encryption, opt-in `BEGIN CONCURRENT` (row-level concurrent writers on standard WAL files, serializable by default; see [docs/concurrency.md](docs/concurrency.md)), the `Microsoft.Data.Sqlite`/EF Core adapter and the `onelite` command-line tool all ship. Measured compatibility with SQLite 3.53.4, including every known difference, is in [docs/compatibility.md](docs/compatibility.md). Benchmarks against the native library are in [docs/benchmarks.md](docs/benchmarks.md).
+[OneLiteRow]                                   // mapped by a source generator in the package: no reflection
+public record Dog(long Id, string Name, int Age);
+```
 
-**Known gaps.** A few benchmark rows are slower than the native library by more than the project's targets (engine 1.5x, app 1.25x): `prepare_cold`, the first prepare of new statement text (x64 engine 2.69x, app 1.80x); `fts5_top10` (app 1.71x x64, 2.13x arm64; engine 1.94x arm64); and on arm64 `prepare_cold` (app 1.51x), `lookup_index` (engine 1.52x, app 1.35x) and `insert_tx_100k` (engine 1.50x). The geometric means are below native on both machines (x64 engine 0.73x, app 0.74x; arm64 0.89x, 0.93x; `open_time`, a report-only row, excluded). See [docs/benchmarks.md](docs/benchmarks.md).
+Already on `Microsoft.Data.Sqlite` or EF Core? Keep your code and swap
+the native library out with the adapter package:
 
-## Known issues
+```csharp
+RecursiveAI.OneLite.SQLitePCLRaw.OneLiteBatteries.Init();   // instead of SQLitePCL.Batteries_V2.Init()
+```
 
-Two published versions have serious defects and are unlisted on nuget.org; use 1.0.0.
+## Why OneLite
 
-- **0.2.0-preview.1** can silently drop a write in a rollback-journal mode and can keep the old key after `PRAGMA rekey`. Fixed in 0.2.0-preview.2 (details in [CHANGELOG.md](CHANGELOG.md)).
-- **0.6.0-preview.1** turned `ConcurrentWrites` on by default in `Database.HappyPathOptions()`, so `WriteAsync` ran `BEGIN CONCURRENT`, whose rowids are not in commit order: a poller reading `WHERE id > :last` can miss rows. Fixed in 0.6.0-preview.2, where it is off by default (see [docs/concurrency.md](docs/concurrency.md)).
+- **The same database, file for file.** Files written by `sqlite3` read
+  back identically, and files OneLite writes pass `sqlite3`'s
+  `integrity_check` with the same `.dump`. Both can work on one WAL
+  database at the same time. FTS3/4/5, R*Tree and SQLCipher 4 files work
+  in both directions ([compatibility](docs/compatibility.md)).
+- **The same answers.** SQL results, type affinity, collation, result
+  codes and error messages match SQLite 3.53.4: 5,939,878 of 5,939,879
+  sqllogictest records pass (SQLite 3.53.4 fails the remaining one the
+  same way), and differential runs against `sqlite3` find no unexplained
+  difference. Every known difference is listed.
+- **Fast.** Against native SQLite 3.53.4 on an x64 Ryzen 9 7950X3D, over
+  16 workloads (geometric mean of time, below 1 is faster):
+  `RecursiveAI.OneLite.Data` against `Microsoft.Data.Sqlite` 0.74, and
+  the engine against raw `sqlite3_step` 0.73. Joins and `vec0` searches
+  take about a third of the time; the first prepare of new SQL text
+  (1.8×) and FTS5 top-10 queries (1.7×) are slower
+  ([benchmarks](docs/benchmarks.md), [slower rows](docs/known-issues.md)).
+- **Runs anywhere .NET runs.** No native binary to ship or match to a
+  platform: NativeAOT, trimming, and the browser over the origin private
+  file system ([platforms](docs/platforms.md), [browser](docs/browser.md)).
+- **Durable.** Process kills and injected faults (torn writes, lost and
+  reordered syncs), judged by `sqlite3`: no corruption and no lost
+  acknowledged commit ([durability](docs/durability.md)).
+- **Improvements you opt into.** Row-level `BEGIN CONCURRENT` writers
+  ([concurrency](docs/concurrency.md)), SQLCipher-4-compatible encryption
+  ([encryption](docs/encryption.md)), real async over a pluggable file
+  system layer, an exact-nearest-neighbour `vec0` table with hybrid
+  full-text and vector search ([vec](docs/vec.md)), and read-only
+  recovery of damaged files ([forensics](docs/forensics.md)).
 
-## How it is built
+## Install
 
-OneLite is a clean-room implementation. It is written from SQLite's public documentation (the file format, locking, atomic commit, WAL, SQL language and C API pages on sqlite.org), Zetetic's published SQLCipher design, and the observed behaviour of the `sqlite3` shell, which serves as a black-box test oracle. No source code of SQLite, SQLCipher or other SQLite implementations was read, ported or translated.
+```sh
+dotnet add package RecursiveAI.OneLite
+```
 
-## Packages
+Target framework `net10.0`; the namespace is `RecursiveAI.OneLite`.
 
 | Package | What it is |
 |---|---|
-| `RecursiveAI.OneLite` | The core: storage layer, engine layer and the happy path. No third-party dependencies. |
-| `RecursiveAI.OneLite.Data` | ADO.NET provider with real async. Depends on the core only. |
-| `RecursiveAI.OneLite.SQLitePCLRaw` | An `ISQLite3Provider` so `Microsoft.Data.Sqlite` and EF Core can run on OneLite. Depends on the core and `SQLitePCLRaw.core`. |
-| `RecursiveAI.OneLite.Cli` | The `onelite` command-line tool (`dotnet tool install`): a shell used like `sqlite3`, with `.dump`, `.import` and a read-only `.recover` ([docs/cli.md](docs/cli.md)). |
+| `RecursiveAI.OneLite` | The database and the API above. No third-party dependencies |
+| `RecursiveAI.OneLite.Data` | ADO.NET provider with real async |
+| `RecursiveAI.OneLite.SQLitePCLRaw` | Runs `Microsoft.Data.Sqlite` and EF Core on OneLite ([adapter](docs/adapter.md)) |
+| `RecursiveAI.OneLite.Cli` | The `onelite` shell, used like `sqlite3`, with `.dump`, `.import` and `.recover` ([cli](docs/cli.md)) |
 
-## Building
+## Where to go
 
-Requires the .NET SDK pinned in `global.json` (or a later 10.0 feature band).
+- **Using it:** [the API above in full](docs/happy-path.md) (queries,
+  write transactions, typed tables, migrations, search), the
+  [ADO.NET provider](docs/data.md), [errors](docs/errors.md).
+- **Compatibility, with every known difference:** [docs/compatibility.md](docs/compatibility.md).
+- **Evidence:** [benchmarks](docs/benchmarks.md), [sqllogictest](docs/sqllogictest.md),
+  [durability](docs/durability.md), [known issues](docs/known-issues.md).
+- **Building from source:** [docs/building.md](docs/building.md).
+- **What changed:** [CHANGELOG.md](CHANGELOG.md).
 
-```sh
-dotnet build -c Release
-dotnet test -c Release
-dotnet pack -c Release
-```
+## License
 
-Build output goes to `artifacts/` (ignored by git), or to the directory named by the `ONELITE_ARTIFACTS` environment variable; give each checkout its own. `build/ci.sh` runs what CI runs on Linux x64: build, test, a NativeAOT smoke publish, a browser-wasm smoke build and pack.
+Licensed under either of [MIT](LICENSE-MIT) or
+[Apache-2.0](LICENSE-APACHE) at your option.
 
-The `Checked` configuration (`dotnet build -c Checked`) is Release code with the `CHECKED` symbol defined, for extra bounds assertions; tests and fuzzing run in it.
-
-## Layout
-
-- `src/` the packages. `src/OneLite.Generators` is the source generator, shipped inside the core package as an analyzer.
-- `tests/` unit tests and the AOT and WASM smoke apps.
-- `tools/` test-support command-line tools (oracle driver, sqllogictest runner, differential fuzzer, interop, durability and history checkers). Built, never packed.
-- `fuzz/` and `bench/` fuzz targets and benchmarks. `docs/` behaviour notes. `testdata/` test data.
-
-## Licence
-
-MIT OR Apache-2.0, at your option. See `LICENSE-MIT` and `LICENSE-APACHE`. Copyright (c) Recursive AI, LLC.
-
-OneLite is an independent project and is not affiliated with, endorsed by, or sponsored by the SQLite developers or Hipp, Wyrick & Company. SQLite is a registered trademark of Hipp, Wyrick & Company.
+Copyright (c) Recursive AI, LLC. OneLite is an independent project and
+is not affiliated with, endorsed by, or sponsored by the SQLite
+developers or Hipp, Wyrick & Company. SQLite is a registered trademark
+of Hipp, Wyrick & Company.
