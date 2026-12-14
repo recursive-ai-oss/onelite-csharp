@@ -9,7 +9,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - `ALTER TABLE ... ADD COLUMN` on a table with table-level constraints (`PRIMARY KEY(a, b)`, `UNIQUE`, `CHECK`, `FOREIGN KEY`, named constraints) no longer fails with "error in t after rename: near ...: syntax error". The column is stored before the first table constraint, with the same text the reference writes to `sqlite_schema`.
-- `Scalar<T>` and `ScalarAsync<T>` return null instead of throwing `InvalidCastException` when the result is NULL and `T` is `string`, `byte[]` or a nullable value type (`long?`, `bool?`, `Guid?`, ...). A NULL read into a non-nullable value type still throws.
+- `Scalar<T>`, `ScalarAsync<T>`, `Query<T>` and `QueryAsync<T>` (a single-value `T`) return null instead of throwing `InvalidCastException` when the value is NULL and `T` is `string`, `byte[]` or a nullable value type (`long?`, `bool?`, `Guid?`, ...). A NULL read into a non-nullable value type still throws.
 - `Statement.ClearBindings()` on a statement with no parameters does nothing instead of throwing, as in the reference.
 - Documentation: `PRAGMA foreign_key_check` and `foreign_key_list` are supported (a line said they were not), and the row-mapping docs state that columns match members by name ignoring case, with no snake_case conversion (use `[OneLiteColumn]` or an `AS` alias).
 

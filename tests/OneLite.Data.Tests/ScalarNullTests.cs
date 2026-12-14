@@ -84,4 +84,24 @@ public sealed class ScalarNullTests
         cmd.CommandText = "select 1 where 0";
         Assert.Null(await cmd.ExecuteScalarAsync(Ct));
     }
+
+    [Fact]
+    public async Task QueryOfASingleValueMapsNullToNull()
+    {
+        await using Database db = await Database.OpenAsync(":memory:", null, Ct);
+        await db.ExecuteScriptAsync("create table v(i integer primary key, s text, b blob, n integer); insert into v values (1, 'a', x'01', 5), (2, null, null, null)", Ct);
+
+        Assert.Equal(["a", null], await db.QueryAsync<string?>($"select s from v order by i", Ct));
+        Assert.Equal(["a", null], db.Query<string?>($"select s from v order by i"));
+        List<byte[]?> blobs = await db.QueryAsync<byte[]?>($"select b from v order by i", Ct);
+        Assert.Equal([1], blobs[0]);
+        Assert.Null(blobs[1]);
+        Assert.Null(db.Query<byte[]?>($"select b from v order by i")[1]);
+        Assert.Equal([5L, null], await db.QueryAsync<long?>($"select n from v order by i", Ct));
+        Assert.Equal([5L, null], db.Query<long?>($"select n from v order by i"));
+
+        // a value type that cannot hold NULL still fails
+        await Assert.ThrowsAsync<InvalidCastException>(async () => await db.QueryAsync<long>($"select n from v order by i", Ct));
+        await db.WriteAsync(async tx => Assert.Equal(["a", null], await tx.QueryAsync<string?>($"select s from v order by i", Ct)), Ct);
+    }
 }

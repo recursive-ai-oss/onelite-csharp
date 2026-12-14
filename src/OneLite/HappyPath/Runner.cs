@@ -142,7 +142,7 @@ internal static class Runner
 
     // A NULL result is a null string, byte[] or Nullable (documented "or default"); GetFieldValue alone throws for string and byte[], as ADO.NET's does.
     // A non-nullable value type still throws InvalidCastException on NULL.
-    private static T? ReadScalar<T>(Statement st)
+    internal static T? ReadScalar<T>(Statement st)
         => (typeof(T) == typeof(string) || typeof(T) == typeof(byte[])) && st.IsNull(0) ? default : st.GetFieldValue<T>(0);
 
     internal static async ValueTask ScriptAsync(Connection c, string sql, CancellationToken ct)
@@ -186,7 +186,8 @@ internal static class RowAccess
 
         if (typeof(T).IsValueType || typeof(T) == typeof(string) || typeof(T) == typeof(byte[]) || typeof(T) == typeof(object))
         {
-            return static s => s.GetFieldValue<T>(0);
+            // a NULL is a null string or byte[] (as Scalar returns it); a value type that cannot hold NULL still throws
+            return static s => Runner.ReadScalar<T>(s)!;
         }
 
         throw new InvalidOperationException($"{typeof(T)} has no row mapper: mark the type with [OneLiteRow] (the build then generates one)");
