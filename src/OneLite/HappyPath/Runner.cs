@@ -131,14 +131,19 @@ internal static class Runner
     internal static async ValueTask<T?> ScalarAsync<T>(Connection c, Query q, CancellationToken ct)
     {
         await using Statement st = await PrepareAsync(c, q, ct).ConfigureAwait(false);
-        return await st.StepAsync(ct).ConfigureAwait(false) ? st.GetFieldValue<T>(0) : default;
+        return await st.StepAsync(ct).ConfigureAwait(false) ? ReadScalar<T>(st) : default;
     }
 
     internal static T? Scalar<T>(Connection c, Query q)
     {
         using Statement st = Prepare(c, q);
-        return st.Step() ? st.GetFieldValue<T>(0) : default;
+        return st.Step() ? ReadScalar<T>(st) : default;
     }
+
+    // A NULL result is a null string, byte[] or Nullable (documented "or default"); GetFieldValue alone throws for string and byte[], as ADO.NET's does.
+    // A non-nullable value type still throws InvalidCastException on NULL.
+    private static T? ReadScalar<T>(Statement st)
+        => (typeof(T) == typeof(string) || typeof(T) == typeof(byte[])) && st.IsNull(0) ? default : st.GetFieldValue<T>(0);
 
     internal static async ValueTask ScriptAsync(Connection c, string sql, CancellationToken ct)
     {
