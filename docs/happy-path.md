@@ -56,7 +56,7 @@ receives; calling the `Database` inside the delegate throws, because the databas
 ## Mapping
 
 Mark a class, record or struct with `[OneLiteRow]`; the build generates the mapper (no reflection, trimming and NativeAOT safe). Result columns match
-constructor parameters and settable or `init` properties by name, ignoring case; extra columns are ignored. `[OneLiteColumn("name")]` renames, `[OneLiteIgnore]`
+constructor parameters and settable or `init` properties by name, ignoring case (ASCII-insensitive; `Name` matches `name` and `NAME`); extra columns are ignored. The match is on the whole name and nothing else is changed: there is no naming policy, so a `snake_case` column such as `created_at` does not match a property `CreatedAt`. Give the member `[OneLiteColumn("created_at")]` or alias the column in the query (`select created_at as CreatedAt ...`). This is by design in 1.0.x. `[OneLiteColumn("name")]` renames, `[OneLiteIgnore]`
 skips, `[OneLiteKey]` marks the key (without one, a property named `Id`). A missing column for a required member (constructor parameter without a default, or `required`) and a NULL for
 a non-nullable member throw `OneLiteMappingException` naming the column, the member and the type. Properties with a getter that cannot be set when reading
 (get-only) are written but not read. Diagnostics `ONELITE001`-`ONELITE003` name the type and the member at build time (unsupported property type, no accessible
