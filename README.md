@@ -3,8 +3,9 @@
 **A SQLite-compatible embedded database in pure C#: it reads and writes
 the same database, journal and WAL files and behaves like SQLite 3.53.4,
 passing 5,939,878 of 5,939,879 sqllogictest records, with no native
-library. On geometric
-mean it runs faster than native SQLite through Microsoft.Data.Sqlite,
+library. On our 16-workload benchmark suite its geometric-mean time is
+0.74× that of native SQLite through Microsoft.Data.Sqlite on x64 and
+0.93× on arm64 ([benchmarks](docs/benchmarks.md), with how to reproduce),
 and it goes where native SQLite can't: NativeAOT, trimmed apps and the
 browser.** Opt-in extras keep files standard: concurrent writers,
 SQLCipher-compatible encryption, real async and a vector table.
