@@ -834,10 +834,15 @@ public sealed class Statement : IDisposable, IAsyncDisposable
         _vars[index - 1] = Mem.FromBlob(b);
     }
 
-    /// <summary>Sets every parameter to NULL.</summary>
+    /// <summary>Sets every parameter to NULL. A statement with no parameters has nothing to clear: the call succeeds and does nothing, as in the reference.</summary>
     public void ClearBindings()
     {
-        CheckBind(1 > _vars.Length ? 0 : 1);
+        if (_vars.Length == 0)
+        {
+            return;
+        }
+
+        CheckBind(1);
         Array.Clear(_vars);
         Array.Clear(_varBytes);
     }
