@@ -295,6 +295,26 @@ internal sealed partial class Compiler
         }
     }
 
+    // STRICT tables take exactly one of these type names, spelled as written in the message (lang_createtable "Strict Tables").
+    private static string? StrictTypeProblem(ColumnDefinition cd, string table)
+    {
+        if (cd.Type is null || cd.Type.Words.IsDefaultOrEmpty)
+        {
+            return "missing datatype for " + table + "." + cd.Name.Text;
+        }
+
+        string written = string.Join(" ", cd.Type.Words) + (cd.Type.Sizes.IsDefaultOrEmpty ? string.Empty : "(" + string.Join(",", cd.Type.Sizes) + ")");
+        if (cd.Type.Words.Length != 1 || !cd.Type.Sizes.IsDefaultOrEmpty
+            || !(written.Equals("INT", StringComparison.OrdinalIgnoreCase) || written.Equals("INTEGER", StringComparison.OrdinalIgnoreCase)
+                || written.Equals("REAL", StringComparison.OrdinalIgnoreCase) || written.Equals("TEXT", StringComparison.OrdinalIgnoreCase)
+                || written.Equals("BLOB", StringComparison.OrdinalIgnoreCase) || written.Equals("ANY", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "unknown datatype for " + table + "." + cd.Name.Text + ": \"" + written + "\"";
+        }
+
+        return null;
+    }
+
     private VmProgram CompileCreateTable(CreateTableStatement ct)
     {
         PreassignParameters();
@@ -348,18 +368,9 @@ internal sealed partial class Compiler
             // STRICT tables take exactly one of these type names, spelled as written in the message (lang_createtable "Strict Tables").
             foreach (ColumnDefinition cd in ct.Columns)
             {
-                if (cd.Type is null || cd.Type.Words.IsDefaultOrEmpty)
+                if (StrictTypeProblem(cd, name) is { } problem)
                 {
-                    throw Err("missing datatype for " + name + "." + cd.Name.Text);
-                }
-
-                string written = string.Join(" ", cd.Type.Words) + (cd.Type.Sizes.IsDefaultOrEmpty ? string.Empty : "(" + string.Join(",", cd.Type.Sizes) + ")");
-                if (cd.Type.Words.Length != 1 || !cd.Type.Sizes.IsDefaultOrEmpty
-                    || !(written.Equals("INT", StringComparison.OrdinalIgnoreCase) || written.Equals("INTEGER", StringComparison.OrdinalIgnoreCase)
-                        || written.Equals("REAL", StringComparison.OrdinalIgnoreCase) || written.Equals("TEXT", StringComparison.OrdinalIgnoreCase)
-                        || written.Equals("BLOB", StringComparison.OrdinalIgnoreCase) || written.Equals("ANY", StringComparison.OrdinalIgnoreCase)))
-                {
-                    throw Err("unknown datatype for " + name + "." + cd.Name.Text + ": \"" + written + "\"");
+                    throw Err(problem);
                 }
             }
         }

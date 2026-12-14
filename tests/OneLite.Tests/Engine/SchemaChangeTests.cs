@@ -447,4 +447,92 @@ public sealed class SchemaChangeTests : IDisposable
         select name from sqlite_temp_master order by 1;
         create temp table main.q(a); create temp table temp.q(a);
         """);
+
+    // ADD COLUMN on a table with table-level constraints: the new column goes before the first constraint, with the reference's exact text
+    // (lang_altertable). Each shape compares the stored text, later reads and inserts, table_info, the dump and integrity_check with the shell.
+    [Theory]
+    [InlineData("create table t(a text, b integer, primary key(a, b));")]
+    [InlineData("create table t(a, b, primary key(a));")]
+    [InlineData("create table t(a, b, unique(a, b));")]
+    [InlineData("create table t(a, b, check(a < b));")]
+    [InlineData("create table p(x primary key); create table t(a, b, foreign key(a) references p(x) on delete cascade);")]
+    [InlineData("create table t(a, b, constraint pk primary key(a), constraint u unique(b), constraint c check(a is not b));")]
+    [InlineData("create table t(a, b, primary key(a), unique(b), check(b > 0), foreign key(b) references t(a));")]
+    [InlineData("create table t(a, b, primary key(a, b)) without rowid;")]
+    [InlineData("create table t(a int, b text, primary key(a)) strict;")]
+    [InlineData("create table t(a int, b text, primary key(a)) strict, without rowid;")]
+    [InlineData("create table t(a, b /* note */ , -- why\nunique(a)\n);")]
+    [InlineData("CREATE  TABLE  \"t\" ( \"a\" , [b]  ,\tPRIMARY\tKEY ( \"a\" ) )  ;")]
+    [InlineData("create table t(a, b default 1 /*q*/  ,  /*r*/ check(a) );")]
+    [InlineData("create table t(a, b, c check(c > 0), unique(a));")]
+    [InlineData("create table t(a, b);")]
+    [InlineData("create table t(a, b   )  ;")]
+    public void AddColumnWithTableConstraints(string create) => SameAsShell(create + """
+
+        insert into t(a, b) values (1, 2), (3, 4);
+        alter table t add column c text not null default '[]';
+        select sql from sqlite_schema where name = 't';
+        alter table t add column "d e" integer default 7;
+        alter table t add column f;
+        select sql from sqlite_schema where name = 't';
+        insert into t(a, b, c, "d e", f) values (5, 6, 'x', 8, 9);
+        select * from t order by a;
+        select name, type, "notnull", dflt_value, pk from pragma_table_info('t');
+        pragma integrity_check;
+        pragma foreign_key_check;
+        select name from sqlite_schema order by 1;
+        """);
+
+    [Fact]
+    public void AddColumnErrorsKeepTheirText() => SameAsShell("""
+        create table t(a, b, primary key(a));
+        alter table t add column c text not null;
+        alter table t add column c primary key;
+        alter table t add column c unique;
+        alter table t add column c default (random());
+        alter table t add column a;
+        alter table t add column c int default 5;
+        select sql from sqlite_schema where name = 't';
+        insert into t values (1, 2, 3);
+        create table e(a, unique(a));
+        alter table e add column x text not null;
+        alter table e add column y primary key;
+        select sql from sqlite_schema where name = 'e';
+        create table s(a int, b text, primary key(a)) strict;
+        alter table s add column f;
+        alter table s add column g foo;
+        alter table s add column h any;
+        alter table s add column i integer default 'x';
+        select sql from sqlite_schema where name = 's';
+        """);
+
+    [Fact]
+    public void AddColumnFileOpensInTheShellAndBack()
+    {
+        NeedOracle();
+        string a = Path.Combine(_dir, "ours.db");
+        string b = Path.Combine(_dir, "shell.db");
+        const string Setup = "create table t(a text, b integer, primary key(a, b)); insert into t values ('x', 1);";
+        const string Alter = "alter table t add column c text not null default '[]';";
+        using (Database db = Database.Open(a))
+        using (Connection c = db.Connect())
+        {
+            RunScript(c, Setup + Alter);
+        }
+
+        Assert.Equal("ok", SqliteCli.Run(a, "PRAGMA integrity_check;").Stdout.Trim());
+        SqliteCli.Run(b, Setup + Alter);
+        Assert.Equal(SqliteCli.Dump(b), SqliteCli.Dump(a));
+
+        // the shell alters again on our file, then we read it back
+        SqliteCli.Run(a, "alter table t add column d integer; insert into t values ('y', 2, 'z', 3);");
+        using (Database db = Database.Open(a))
+        using (Connection c = db.Connect())
+        {
+            Assert.Equal("x|1|[]|\ny|2|z|3\n", RunScript(c, "select * from t order by a;"));
+            RunScript(c, "alter table t add column e;");
+        }
+
+        Assert.Equal("ok", SqliteCli.Run(a, "PRAGMA integrity_check;").Stdout.Trim());
+    }
 }

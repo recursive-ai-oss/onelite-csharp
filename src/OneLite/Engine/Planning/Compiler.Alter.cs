@@ -385,8 +385,40 @@ internal sealed partial class Compiler
             throw Err("malformed database schema (" + t.Name + ")");
         }
 
+        if (t.Strict && StrictTypeProblem(cd, t.Name) is { } typeProblem)
+        {
+            // the new text is checked as a whole after the edit, so the message names the statement as the reference does
+            throw Err("error in table " + t.Name + " after add column: " + typeProblem);
+        }
+
         string def = _sql[cd.Span.Start..cd.Span.End];
-        string nsql = sql[..toks[close].Start] + ", " + def + sql[toks[close].Start..];
+
+        // The reference puts the new column behind the last column definition: with no table constraint that is just before the closing
+        // parenthesis (", def"); otherwise right after the comma that precedes the first table constraint (" def,"), so the text stays valid
+        // (lang_altertable; the exact spacing was observed from the pinned shell).
+        int firstConstraintComma = -1;
+        int level = 0;
+        for (int i = open; i < close && firstConstraintComma < 0; i++)
+        {
+            switch (toks[i].Kind)
+            {
+                case TokenKind.LParen:
+                    level++;
+                    break;
+                case TokenKind.RParen:
+                    level--;
+                    break;
+                case TokenKind.Comma when level == 1 && toks[i + 1].Kind is TokenKind.Constraint or TokenKind.Primary or TokenKind.Unique or TokenKind.Check or TokenKind.Foreign:
+                    firstConstraintComma = i;
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        string nsql = firstConstraintComma >= 0
+            ? sql[..toks[firstConstraintComma].End] + " " + def + "," + sql[toks[firstConstraintComma].End..]
+            : sql[..toks[close].Start] + ", " + def + sql[toks[close].Start..];
         CheckParses(t.Name, nsql);
         if (SqlParser.ParseOne(nsql, 0, out _) is CreateTableStatement cts)
         {
