@@ -43,9 +43,9 @@ With `PRAGMA foreign_keys` on (off by default, as in the reference) the write st
 
 `WITH` may precede INSERT, UPDATE and DELETE; their SELECT, WHERE and SET expressions take whatever the SELECT compiler takes (joins, subqueries, compounds, CTEs). The target table is one FROM item of the statement's own scope (`Compiler.Target.cs`).
 
-## Not run yet (fail with `unsupported: ...`)
+## Not run (fail with `unsupported: ...`)
 
-Triggers (a write to a table that has one is refused rather than run without it), views, temporary tables, `CREATE TABLE ... AS SELECT`, `UPDATE ... FROM`, `ALTER TABLE`, `VACUUM`, `ATTACH`.
+Triggers, views, temporary tables, `ALTER TABLE`, `VACUUM`, `ATTACH` and `UPDATE ... FROM` run; see engine.md and the sections above. What still fails at prepare with `unsupported: ...`: `CREATE TABLE ... AS SELECT`; `UPDATE ... FROM` on a view, a `WITHOUT ROWID` table or a virtual table; `RETURNING` and upsert on a virtual table; a parenthesized `FROM` item with an alias, a join type or `USING`; `VALUES` or `ORDER BY` inside a recursive common table expression; `ANALYZE` of the temp schema or an attached database. docs/compatibility.md lists the other known differences.
 
 ## Suspend points
 
