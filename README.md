@@ -1,5 +1,7 @@
 # OneLite
 
+[Website](https://recursiveai.org/onelite/) · [Docs](https://recursiveai.org/onelite/docs/) · [Cookbook](https://recursiveai.org/onelite/cookbook/)
+
 **A SQLite-compatible embedded database in pure C#: it reads and writes
 the same database, journal and WAL files and behaves like SQLite 3.53.4,
 passing 5,939,878 of 5,939,879 sqllogictest records, with no native
