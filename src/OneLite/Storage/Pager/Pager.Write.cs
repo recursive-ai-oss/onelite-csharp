@@ -770,7 +770,11 @@ public sealed partial class Pager
             switch (_rbStep)
             {
                 case 0:
-                    _rbStep = _dbModified && _journalMode is not (JournalMode.Off) ? (_journalMode == JournalMode.Memory ? 20 : 10) : 1;
+                    // A database that had no pages when this transaction began (_origSize is 0 only for a file of no bytes, read under the SHARED
+                    // lock that has been held since, so nobody else can have written it) has nothing to restore: whatever a spill or a failed
+                    // commit wrote is cut off again. EXCLUSIVE covers a write that failed part way.
+                    bool wasNew = _origSize == 0 && (_dbModified || _lock == LockLevel.Exclusive);
+                    _rbStep = _journalMode == JournalMode.Off || !(_dbModified || wasNew) ? 1 : _journalMode == JournalMode.Memory || wasNew ? 20 : 10;
                     break;
                 case 10:
                     _pbFile = _jfile;
@@ -863,8 +867,21 @@ public sealed partial class Pager
 
                     _mbIdx = 0;
                     DropAllFrames();
+                    _rbStep = 23;
+                    break;
+                case 23:
+                {
+                    // a journal is retired only after the database is back as it was
+                    PagerStatus s = _jfile != null || _fjStep != 0 ? FinalizeJournal(ref _jfile) : PagerStatus.Ok;
+                    if (s != PagerStatus.Ok)
+                    {
+                        return s;
+                    }
+
                     _rbStep = 3;
                     break;
+                }
+
                 case 1:
                 {
                     // The database file was never written: dropping the cached changes is the whole rollback.
