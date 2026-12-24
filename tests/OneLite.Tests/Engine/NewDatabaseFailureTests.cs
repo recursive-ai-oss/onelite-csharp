@@ -31,9 +31,11 @@ public sealed class NewDatabaseFailureTests
     [InlineData(FaultCall.Write, VfsCodes.Full, false)]
     [InlineData(FaultCall.Write, VfsCodes.Full, true)]
     [InlineData(FaultCall.Sync, VfsCodes.IoErr, false)]
+    [InlineData(FaultCall.Truncate, VfsCodes.IoErr, false)]
+    [InlineData(FaultCall.Open, VfsCodes.IoErr, false)]
     public void AFailedFirstCommitReportsTheErrorAndLeavesAnEmptyFile(FaultCall call, int code, bool persistent)
     {
-        foreach (int cache in new[] { 2000, 10 })
+        foreach ((string journal, int cache) in new[] { ("delete", 2000), ("delete", 10), ("truncate", 2000), ("persist", 2000) })
         {
             int failures = 0;
             for (int nth = 1; nth < 100; nth++)
@@ -42,6 +44,7 @@ public sealed class NewDatabaseFailureTests
                 var fault = new FaultVfs(mem);
                 using Database d = Database.Open("n.db", new DatabaseOptions { Vfs = fault, CacheSize = cache });
                 using Connection c = d.Connect();
+                Exec(c, "PRAGMA journal_mode=" + journal);
                 var rule = new FaultRule { Call = call, Nth = nth, ExtendedCode = code, Persistent = persistent };
                 fault.AddRule(rule);
                 try
@@ -73,7 +76,7 @@ public sealed class NewDatabaseFailureTests
                 }
             }
 
-            Assert.True(failures > 0, "no call failed");
+            Assert.True(failures > 0 || call == FaultCall.Truncate, "no call failed");
         }
     }
 

@@ -58,7 +58,7 @@ The engine's temporary files (the sorter's runs, see `engine.md`) use the same s
 
 `PageFrame.Data` is the page; the first 100 bytes of page 1 are the database header, edited through `DatabaseHeader` accessors after `MakeWritable`. Offsets 24, 28 and 92 (change counter, size in pages, version-valid-for) are stamped by the pager at commit.
 
-A new database (zero-length file) gets its page 1 written by the pager at the first write: the header (library version number 3053004), plus an empty table-leaf page header at offset 100, so the B-tree layer starts from a valid empty schema table.
+A first commit to a new database is journaled by a header alone (original size 0, no records) in DELETE, TRUNCATE and PERSIST, so a killed process leaves a file that recovery empties; a rollback cuts the file back to nothing. A new database (zero-length file) gets its page 1 written by the pager at the first write: the header (library version number 3053004), plus an empty table-leaf page header at offset 100, so the B-tree layer starts from a valid empty schema table.
 
 ## Reserve, then effect
 
