@@ -406,6 +406,10 @@ public sealed partial class Pager
 
     private bool _journalFlushCancellable = true;
 
+    // A database that had no pages is journaled too, by a header alone: original size 0 and no records. A process killed while the first commit
+    // is writing then leaves a hot journal, and recovery cuts the file back to nothing (observed: the reference does the same).
+    private bool JournalsNewDatabase => _origSize == 0 && _wal == null && _journalMode is JournalMode.Delete or JournalMode.Truncate or JournalMode.Persist;
+
     /// <summary>
     /// Makes the journal's content durable before the database is touched (atomiccommit §3.6-3.8). At synchronous=FULL/EXTRA: sync the records,
     /// sync the directory (first time), write the record count into the header, sync again. At NORMAL the count is written before one sync.
@@ -413,6 +417,25 @@ public sealed partial class Pager
     /// </summary>
     private PagerStatus SyncJournal(string? superName)
     {
+        if (JournalsNewDatabase)
+        {
+            if (_jfile == null || _ajOpenOnly)
+            {
+                _ajOpenOnly = true;
+                PagerStatus s = AppendJournalRecord(null!);
+                if (s != PagerStatus.Ok)
+                {
+                    return s;
+                }
+            }
+
+            if (_jNeedNewSegment && _jWriteOffset == 0 && _jbufLen == 0)
+            {
+                StartSegment();
+                _jUnsynced = true;
+            }
+        }
+
         if (_jfile == null || _journalMode is JournalMode.Memory or JournalMode.Off || (!_jUnsynced && (superName == null || _jTrailerDone)))
         {
             return PagerStatus.Ok;
