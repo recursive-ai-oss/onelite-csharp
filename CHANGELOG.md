@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-24
+
 ### Fixed
 
 - `VACUUM INTO 'file'` on an in-memory connection now writes the file. 1.0.1 and earlier reported success without writing one.
