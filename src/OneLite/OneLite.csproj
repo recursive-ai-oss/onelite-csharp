@@ -7,6 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="RecursiveAI.OneLite.Data" />
     <InternalsVisibleTo Include="OneLite.Tests" />
     <InternalsVisibleTo Include="OneLite.SqlCompare" />
     <InternalsVisibleTo Include="OneLite.Fuzz" />

@@ -17,14 +17,22 @@ Normative notes for the three features. The reference behaviour is the pinned SQ
 - **Results.** `Step` returns `More`, `Done`, `Busy` (retry) or `Locked` (retry); any other failure throws with the reference's code and message, rolls the destination back and ends the backup. `Remaining` and `PageCount` are those of the last step (0 before the first).
 - **Driver.** `Step` satisfies page I/O inline; `StepAsync` awaits the storage backend per page. Both run the same code. The step observes the cancellation token between pages only; a cancelled step keeps the pages already written.
 
+A source with no pages replaces the destination with an empty database of one page, keeping the destination's page size, auto-vacuum mode and journal mode (checked with the reference library).
+
+## Files named from an in-memory database
+
+`VACUUM INTO` and `ATTACH` open the file they name through the connection's own storage, as the reference uses the connection's VFS. An in-memory database (`:memory:`, an empty name, `mode=memory`, a shared cache, and the ADO.NET and adapter forms of these) has no storage a file could live in, so the name goes to the local file system. A storage backend passed by the caller (`DatabaseOptions.Vfs`, a registered ADO.NET backend, a `MemoryVfs` included) receives the file itself.
+
+A browser has no lasting file system: what .NET's file API writes there is gone with the page. From an in-memory database a named file is therefore refused with SQLITE_CANTOPEN "unable to open database: NAME". A database opened from a plain path in a browser works as before, its `ATTACH` and `VACUUM INTO` included, and those files live only as long as the page. To keep them, open the database on an OPFS backend.
+
 ## VACUUM INTO
 
 `VACUUM [schema] INTO 'file'` writes the compacted image of the database to a new file and only reads the source (a read transaction; it works on a read-only connection).
 
 - The copy keeps the page size, text encoding, auto-vacuum mode, user_version and application_id of the source; it is a rollback-journal-format file even when the source is WAL (format-version bytes 1/1), and has an empty freelist. An encrypted source gives an encrypted copy under the same key and settings.
-- Errors, text as in the reference: `cannot VACUUM from within a transaction`, `non-text filename` (NULL, numbers, blobs), `output file already exists` (the target exists and is not empty; an empty file is fine), `unable to open database: NAME` (unwritable path, `file:` URI with `mode=ro`). An empty name or `:memory:` writes nothing.
+- Errors, text as in the reference: `cannot VACUUM from within a transaction`, `non-text filename` (NULL, numbers, blobs), `output file already exists` (the target exists and is not empty; an empty file is fine), `unable to open database: NAME` (unwritable path, `file:` URI with `mode=ro`). An unknown `mode` is `no such access mode: MODE`; `mode=rw` on a missing file is `unable to open database: NAME`. An empty name, `:memory:` or `mode=memory` writes nothing. A database with no pages gives an empty database of one page. `VACUUM temp INTO` writes nothing while temp is empty; once temp holds something it writes a copy (**known difference:** the reference writes no file for temp at all).
 - **Method.** Every table and index is read in key order and written again with full pages; sqlite_schema is written last by ordinary inserts, because its rows carry the new root pages. Pages are handed to the target's pager as soon as their tree has made them, so memory holds one open leaf per tree plus a small per-page table (about 5 bytes per page), plus the values of the row being copied. A single value (one row's overflow chain) is held whole while its row is written. Encrypted databases never touch a temporary file.
-- The target is written with the journal off; if the statement fails, the half-written target is deleted. It is synced at the end according to `synchronous`.
+- The target is written with the journal off; if the statement fails, a target the statement created is deleted and an empty file that was there before is left empty. A process killed in mid-copy can leave a partial file (**known difference:** the reference journals the target and recovers it to empty). It is synced at the end according to `synchronous`.
 - Page counts match the reference's own `VACUUM INTO` to within a few pages (pages are packed as full as the cells allow; the reference inserts row by row).
 
 ## Incremental blob I/O (`Blob`)

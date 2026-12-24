@@ -114,6 +114,19 @@ public sealed partial class Pager
 
     internal IVfs Vfs => _vfs;
 
+    /// <summary>True for a database held in the engine's own memory: nothing of it survives a crash.</summary>
+    internal bool IsEphemeral => _vfs is MemoryVfs { IsEphemeral: true };
+
+    /// <summary>Fills <paramref name="page"/> with page 1 of an empty database in this database's geometry, text encoding and auto-vacuum mode.</summary>
+    internal void WriteEmptyImage(byte[] page)
+    {
+        Array.Clear(page);
+        DatabaseHeader.WriteNew(page, _pageSize, _reserved, _encoding, _autoVacuum, _incremental);
+    }
+
+    /// <summary>Takes the EXCLUSIVE lock a rollback-mode commit needs, without writing anything. A WAL database has its write lock already.</summary>
+    internal PagerStatus LockForCommit() => _state == TxState.Write && _wal == null ? TakeLock(LockLevel.Exclusive) : PagerStatus.Ok;
+
     private string? _identity;
 
     /// <summary>

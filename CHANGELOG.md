@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- `VACUUM INTO 'file'` on an in-memory connection now writes the file. 1.0.1 and earlier reported success without writing one.
+- `ATTACH 'file'` on an in-memory connection now opens or creates the file on disk. 1.0.1 and earlier attached an empty database held in memory and reported success, so reads found nothing and writes were lost.
+- With an in-memory main database, a commit no longer uses a super-journal (each file is atomic by itself, as in the reference); a busy attached file leaves the in-memory database uncommitted.
+- A commit that changes several files stays atomic across them when an in-memory or `journal_mode=MEMORY` database is also part of it.
+- In a browser, naming a file in `ATTACH` or `VACUUM INTO` from an in-memory database fails with "unable to open database", because nothing written there lasts.
+- `VACUUM INTO` of a database with no pages now writes an empty database (1.0.1 wrote nothing and reported success).
+- A backup from a source with no pages now replaces the destination with an empty database, as in the reference (1.0.1 left the destination as it was).
+- A `file:` name in `ATTACH` or `VACUUM INTO` with an unknown `mode` fails with "no such access mode".
+- In `ATTACH` and `VACUUM INTO`, `mode=rw` no longer creates a missing file, and `VACUUM INTO` with `mode=memory` no longer writes one.
+- A `VACUUM INTO` that fails no longer deletes an empty file that was there before.
+- `PRAGMA table_info` shows `default (1)` as `1`, without the outer parentheses, as the reference does.
+
 ## [1.0.1] - 2026-12-14
 
 Known issue: in the DELETE, TRUNCATE and PERSIST journal modes, data saved earlier can be damaged when a transaction larger than the page cache (about 2 MB by default) doesn't complete: because it is rolled back, the program is killed or crashes, or the power fails. The damage is lasting. `Database.Open` and the ADO.NET package use DELETE mode for new files. `Database.OpenAsync` uses WAL mode by default. What to do: [docs/known-issues.md](docs/known-issues.md).

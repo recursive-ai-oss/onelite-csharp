@@ -172,38 +172,32 @@ internal sealed partial class Machine
 
         string name = RegText(fileReg);
         string path = name;
+        string? mode = null;
         if (name.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
         {
-            // A URI: only the path and the mode parameter are read; a read-only target cannot be written.
-            string rest = name[5..];
-            int q = rest.IndexOf('?', StringComparison.Ordinal);
-            string query = q >= 0 ? rest[(q + 1)..] : string.Empty;
-            path = q >= 0 ? rest[..q] : rest;
-            if (path.StartsWith("//", StringComparison.Ordinal))
+            path = Connection.ParseSqlUri(name, out mode);
+            if (mode == "ro")
             {
-                int sl = path.IndexOf('/', 2);
-                path = sl < 0 ? string.Empty : path[sl..];
-            }
-
-            path = Uri.UnescapeDataString(path);
-            foreach (string kv in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (kv is "mode=ro")
-                {
-                    throw new OneLiteException(ResultCode.CantOpen, "unable to open database: " + name);
-                }
+                throw new OneLiteException(ResultCode.CantOpen, "unable to open database: " + name);
             }
         }
 
-        if (path.Length == 0 || path == ":memory:" || pg.PageCount == 0)
+        // A target only this statement could see; and the reference writes no file for the temp database while it is empty.
+        if (mode == "memory" || path.Length == 0 || path == ":memory:" || (db == 1 && pg.PageCount == 0))
         {
-            // a private temporary copy nobody can see, or nothing to copy
             _pc++;
             return RunResult.Done;
         }
 
+        c.RequireLastingFiles(name);
         IVfs vfs = c.AuxiliaryVfs;
-        if (vfs.Access(path, AccessMode.Exists))
+        bool existed = vfs.Access(path, AccessMode.Exists);
+        if (!existed && mode == "rw")
+        {
+            throw new OneLiteException(ResultCode.CantOpen, "unable to open database: " + name);
+        }
+
+        if (existed)
         {
             long size;
             try
@@ -222,8 +216,10 @@ internal sealed partial class Machine
             }
         }
 
-        BtContext ctx = c.ContextOf(db);
-        IBtPageSource src = ctx.Source;
+        // A database that was never written has no pages, and no schema to read: its copy is a new, empty database.
+        bool empty = pg.PageCount == 0;
+        BtContext? ctx = empty ? null : c.ContextOf(db);
+        IBtPageSource? src = ctx?.Source;
         pg.RequireBlockingBackend("VACUUM INTO");
         void Pump() => pg.ExecuteSync();
         BtStatus Run(Func<BtStatus> op)
@@ -236,7 +232,7 @@ internal sealed partial class Machine
 
             if (s == BtStatus.Error)
             {
-                throw src.LastError!;
+                throw src!.LastError!;
             }
 
             return s;
@@ -246,11 +242,11 @@ internal sealed partial class Machine
         {
             PageSize = pg.PageSize,
             ReservedBytes = pg.IsEncrypted ? 0 : pg.ReservedBytes,
-            Encoding = ctx.Encoding,
+            Encoding = ctx?.Encoding ?? TextEncoding.Utf8,
             AutoVacuum = pg.AutoVacuum,
             IncrementalVacuum = pg.AutoVacuum && pg.IncrementalVacuum,
             JournalMode = JournalMode.Off,
-            Synchronous = pg.Synchronous,
+            Synchronous = db == 1 ? c.PagerOf(0).Synchronous : pg.Synchronous,
             CacheSize = -2000,
         };
         StorageEngine eng;
@@ -264,6 +260,7 @@ internal sealed partial class Machine
         }
 
         bool ok = false;
+        bool busy = false;
         try
         {
             using (CipherKey? k = pg.CloneKey())
@@ -276,69 +273,80 @@ internal sealed partial class Machine
 
             eng.BeginRead();
             eng.BeginWrite();
-            var vi = new VacuumImage(ctx, Pump, pg.AutoVacuum);
-            var rootMap = new Dictionary<uint, uint>();
-            var rows = new List<(long Rowid, byte[] Record)>();
-            using (BtCursor cur = BTree.Table(ctx, 1).OpenCursor())
+            if (empty)
             {
-                var view = new RecordView();
-                var vals = new Mem[5];
-                Run(cur.First);
-                while (cur.State == CursorState.Valid)
+                // Page 1 of a new database is made on first use; writing it back makes the commit write it.
+                PageFrame first = eng.Pager.GetSync(1);
+                byte[] image = (byte[])first.Data.Clone();
+                eng.Pager.Release(first);
+                eng.Pager.PutPageSync(1, image);
+            }
+            else
+            {
+                var vi = new VacuumImage(ctx!, Pump, pg.AutoVacuum);
+                var rootMap = new Dictionary<uint, uint>();
+                var rows = new List<(long Rowid, byte[] Record)>();
+                using (BtCursor cur = BTree.Table(ctx!, 1).OpenCursor())
                 {
-                    Run(cur.LoadPayload);
-                    if (!cur.ParseRecord(view) || view.ColumnCount < 5)
+                    var view = new RecordView();
+                    var vals = new Mem[5];
+                    Run(cur.First);
+                    while (cur.State == CursorState.Valid)
                     {
-                        throw OneLiteException.Corrupt(1, "a sqlite_schema row is not a five-column record");
-                    }
-
-                    for (int i = 0; i < 5; i++)
-                    {
-                        view.Load(i, ref vals[i]);
-                    }
-
-                    long old = vals[3].Kind == StorageClass.Integral ? vals[3].IntValue : 0;
-                    if (old > 1)
-                    {
-                        if (old > pg.PageCount || rootMap.ContainsKey((uint)old))
+                        Run(cur.LoadPayload);
+                        if (!cur.ParseRecord(view) || view.ColumnCount < 5)
                         {
-                            throw OneLiteException.Corrupt(1, $"sqlite_schema names root page {old} twice or outside the database");
+                            throw OneLiteException.Corrupt(1, "a sqlite_schema row is not a five-column record");
                         }
 
-                        uint nr = vi.NextRoot();
-                        rootMap[(uint)old] = nr;
-                        Values.SetInt(ref vals[3], nr);
+                        for (int i = 0; i < 5; i++)
+                        {
+                            view.Load(i, ref vals[i]);
+                        }
+
+                        long old = vals[3].Kind == StorageClass.Integral ? vals[3].IntValue : 0;
+                        if (old > 1)
+                        {
+                            if (old > pg.PageCount || rootMap.ContainsKey((uint)old))
+                            {
+                                throw OneLiteException.Corrupt(1, $"sqlite_schema names root page {old} twice or outside the database");
+                            }
+
+                            uint nr = vi.NextRoot();
+                            rootMap[(uint)old] = nr;
+                            Values.SetInt(ref vals[3], nr);
+                        }
+
+                        rows.Add((cur.Rowid, RecordWriter.ToArray(vals)));
+                        Run(cur.Next);
                     }
-
-                    rows.Add((cur.Rowid, RecordWriter.ToArray(vals)));
-                    Run(cur.Next);
                 }
-            }
 
-            PageHandle? p1 = null;
-            byte[] header;
-            try
-            {
-                Run(() => src.GetPage(1, out p1));
-                header = (byte[])p1!.Data.Clone();
-            }
-            finally
-            {
-                if (p1 is not null)
+                PageHandle? p1 = null;
+                byte[] header;
+                try
                 {
-                    src.Release(p1);
+                    Run(() => src!.GetPage(1, out p1));
+                    header = (byte[])p1!.Data.Clone();
                 }
-            }
-
-            Pager dp = eng.Pager;
-            vi.Build(rootMap, header, pg.AutoVacuum && pg.IncrementalVacuum, dp.PutPageSync, emptySchemaTree: true, rollbackJournalHeader: true);
-            dp.AdoptHeader();
-            eng.EnsureContext();
-            using (BtCursor w = BTree.Table(eng.Context, 1).OpenCursor())
-            {
-                foreach ((long rowid, byte[] rec) in rows)
+                finally
                 {
-                    eng.Run(() => w.Insert(rowid, rec));
+                    if (p1 is not null)
+                    {
+                        src!.Release(p1);
+                    }
+                }
+
+                Pager dp = eng.Pager;
+                vi.Build(rootMap, header, pg.AutoVacuum && pg.IncrementalVacuum, dp.PutPageSync, emptySchemaTree: true, rollbackJournalHeader: true);
+                dp.AdoptHeader();
+                eng.EnsureContext();
+                using (BtCursor w = BTree.Table(eng.Context, 1).OpenCursor())
+                {
+                    foreach ((long rowid, byte[] rec) in rows)
+                    {
+                        eng.Run(() => w.Insert(rowid, rec));
+                    }
                 }
             }
 
@@ -348,6 +356,11 @@ internal sealed partial class Machine
         catch (SourceFailure e)
         {
             throw Translate(e);
+        }
+        catch (OneLiteException e) when ((e.Code & 0xFF) == ResultCode.Busy)
+        {
+            busy = true;
+            throw;
         }
         finally
         {
@@ -368,11 +381,20 @@ internal sealed partial class Machine
             {
                 try
                 {
-                    vfs.Delete(path, false);
+                    if (!existed)
+                    {
+                        vfs.Delete(path, false);
+                    }
+                    else if (!busy)
+                    {
+                        // A file that was there before (empty) is not ours to delete: it goes back to empty. A busy one is another's, untouched.
+                        using IVfsFile f = vfs.Open(path, VfsOpenOptions.ReadWrite | VfsOpenOptions.MainDb);
+                        f.Truncate(0);
+                    }
                 }
                 catch (VfsException)
                 {
-                    // A half-written copy that cannot be removed is left for the caller to see.
+                    // A half-written copy that cannot be removed is left for the caller to see; the statement still fails.
                 }
             }
         }
