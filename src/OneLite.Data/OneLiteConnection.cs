@@ -152,13 +152,13 @@ public sealed class OneLiteConnection : DbConnection
             {
                 lock (s_shared)
                 {
-                    sm = s_shared.GetOrAdd(source, _ => new SharedMemoryDatabase(new MemoryVfs()));
+                    sm = s_shared.GetOrAdd(source, _ => new SharedMemoryDatabase(new MemoryVfs { IsEphemeral = true }));
                     sm.Users++;
                 }
             }
             else
             {
-                sm = new SharedMemoryDatabase(new MemoryVfs()) { Users = 1 };
+                sm = new SharedMemoryDatabase(new MemoryVfs { IsEphemeral = true }) { Users = 1 };
             }
 
             return (OneLiteDatabase.Open("memory.db", new DatabaseOptions

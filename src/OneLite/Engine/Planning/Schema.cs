@@ -555,7 +555,8 @@ internal static class SchemaBuilder
                         {
                             c.Default = dc.Value;
                             c.DefaultSql = "(" + Text(dc.Value) + ")";
-                            c.DefaultText = Text(dc.Value);
+                            // PRAGMA table_info shows a parenthesized default without its outer parentheses.
+                            c.DefaultText = Text(dc.Value is ParenExpr paren ? paren.Inner : dc.Value);
                         }
 
                         break;

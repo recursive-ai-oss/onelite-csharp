@@ -126,23 +126,16 @@ public sealed partial class Pager
 /// <summary>Commits several pagers (a database and its <c>ATTACH</c>ed databases) atomically with a super-journal (atomiccommit §5).</summary>
 public static class MultiCommit
 {
-    private static bool NeedsSuper(List<Pager> changed)
+    // A database whose journal survives a crash, so that a super-journal can tie it to the others. The reference leaves out in-memory databases and
+    // journal_mode=MEMORY/OFF ones and still ties the rest together.
+    private static bool IsJournaled(Pager p) => !p.IsEphemeral && p.JournalMode is not (JournalMode.Memory or JournalMode.Off);
+
+    private static bool NeedsSuper(Pager main, List<Pager> journaled)
     {
-        // atomiccommit §5.2: with synchronous=OFF or journal_mode=MEMORY/OFF the super-journal is omitted.
-        if (changed.Count < 2)
-        {
-            return false;
-        }
-
-        foreach (Pager p in changed)
-        {
-            if (p.Synchronous == SynchronousMode.Off || p.JournalMode is JournalMode.Memory or JournalMode.Off)
-            {
-                return false;
-            }
-        }
-
-        return true;
+        // lang_attach: with an in-memory main database a transaction is atomic within each file only, and no super-journal is used (one could
+        // only be written to memory, where no recovery would find it, and a journal naming a missing super-journal is not played back).
+        // atomiccommit §5.2: with synchronous=OFF it is omitted too.
+        return !main.IsEphemeral && journaled.Count >= 2 && !journaled.Exists(static p => p.Synchronous == SynchronousMode.Off);
     }
 
     /// <summary>
@@ -154,6 +147,15 @@ public static class MultiCommit
     public static void CommitSync(IReadOnlyList<Pager> pagers)
     {
         ArgumentNullException.ThrowIfNull(pagers);
+        if (pagers.Count > 0)
+        {
+            CommitSync(pagers, pagers[0]);
+        }
+    }
+
+    // The main database may have nothing to commit and so be absent from the list; it still decides how the others are committed.
+    internal static void CommitSync(IReadOnlyList<Pager> pagers, Pager main)
+    {
         var changed = new List<Pager>();
         foreach (Pager p in pagers)
         {
@@ -163,8 +165,40 @@ public static class MultiCommit
             }
         }
 
-        if (!NeedsSuper(changed))
+        List<Pager> journaled = changed.FindAll(IsJournaled);
+        if (!NeedsSuper(main, journaled))
         {
+            if (main.IsEphemeral && changed.Count > 1)
+            {
+                // As the reference: every file is locked before any database is committed, so a busy file leaves all of them uncommitted; the
+                // in-memory ones go last, so that a file that fails to commit leaves them as they were.
+                foreach (Pager p in changed)
+                {
+                    if (!p.IsEphemeral)
+                    {
+                        Drive(p, p.LockForCommit);
+                    }
+                }
+
+                foreach (Pager p in pagers)
+                {
+                    if (!p.IsEphemeral)
+                    {
+                        p.CommitSync();
+                    }
+                }
+
+                foreach (Pager p in pagers)
+                {
+                    if (p.IsEphemeral)
+                    {
+                        p.CommitSync();
+                    }
+                }
+
+                return;
+            }
+
             foreach (Pager p in pagers)
             {
                 p.CommitSync();
@@ -173,9 +207,9 @@ public static class MultiCommit
             return;
         }
 
-        IVfs vfs = changed[0].Vfs;
-        string mj = Pager.NewSuperJournalName(changed[0].FullPath);
-        byte[] content = Pager.SuperJournalContent(changed.ConvertAll(static p => p.JournalFullPath));
+        IVfs vfs = journaled[0].Vfs;
+        string mj = Pager.NewSuperJournalName((main.IsEphemeral ? journaled[0] : main).FullPath);
+        byte[] content = Pager.SuperJournalContent(journaled.ConvertAll(static p => p.JournalFullPath));
         using (IVfsFile f = vfs.Open(mj, VfsOpenOptions.ReadWrite | VfsOpenOptions.Create | VfsOpenOptions.Exclusive | VfsOpenOptions.SuperJournal))
         {
             f.Write(0, content);
@@ -185,7 +219,8 @@ public static class MultiCommit
 
         foreach (Pager p in changed)
         {
-            Drive(p, () => p.PrepareCommit(mj));
+            string? name = IsJournaled(p) ? mj : null;
+            Drive(p, () => p.PrepareCommit(name));
         }
 
         foreach (Pager p in changed)
