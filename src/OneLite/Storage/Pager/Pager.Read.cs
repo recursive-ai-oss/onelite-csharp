@@ -544,9 +544,10 @@ public sealed partial class Pager
                         return FailIo(_comp.Status, "reading the journal header failed");
                     }
 
-                    if (_comp.Value < _pbHdr.Length || !JournalFormat.TryParseHeader(_pbHdr, out _pbFirst) || _pbFirst.RecordCount == 0)
+                    if (_comp.Value < _pbHdr.Length || !JournalFormat.TryParseHeader(_pbHdr, out _pbFirst) || (_pbFirst.RecordCount == 0 && _pbFirst.InitialPages != 0))
                     {
-                        // fileformat2: a journal is valid only with a valid header; a zero count is a journal whose header was never finished.
+                        // fileformat2: a journal is valid only with a valid header; a zero count is a journal whose header was never finished, except
+                        // beside an original size of 0: that is the whole journal of a first commit to a new database.
                         _ppStep = 0;
                         return PagerStatus.Ok;
                     }
@@ -565,6 +566,13 @@ public sealed partial class Pager
                     if (_comp.Status != 0)
                     {
                         return FailIo(_comp.Status, "getting the database size failed");
+                    }
+
+                    if (_pbFirst.RecordCount == 0 && _comp.Value == 0)
+                    {
+                        // nothing was written yet: not hot, so a read-only connection reads the empty database as the reference does
+                        _ppStep = 0;
+                        return PagerStatus.Ok;
                     }
 
                     if ((long)_pbFirst.InitialPages * _pbFirst.PageSize > _comp.Value + (1L << 30))
