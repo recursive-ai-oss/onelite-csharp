@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-25
+
 ### Fixed
 
 - A process killed during the first commit to a new database no longer leaves a half-written file: the commit is journaled, recovery empties the file, and the journal a killed `sqlite3` leaves at that point is recovered too.
