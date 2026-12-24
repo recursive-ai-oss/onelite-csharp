@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A failed or rolled-back first write to a new database reports the I/O or "database or disk is full" error and leaves the file empty, instead of throwing `NullReferenceException` or leaving part of a database.
 - Browser database import rejects an image with fewer pages than its header records, and a failed import leaves an empty file instead of part of a database.
 - `VACUUM INTO 'file'` on an in-memory connection now writes the file. 1.0.1 and earlier reported success without writing one.
 - `ATTACH 'file'` on an in-memory connection now opens or creates the file on disk. 1.0.1 and earlier attached an empty database held in memory and reported success, so reads found nothing and writes were lost.
