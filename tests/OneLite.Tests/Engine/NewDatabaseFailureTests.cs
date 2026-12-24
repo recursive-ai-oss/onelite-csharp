@@ -37,6 +37,11 @@ public sealed class NewDatabaseFailureTests
     {
         foreach ((string journal, int cache) in new[] { ("delete", 2000), ("delete", 10), ("truncate", 2000), ("persist", 2000) })
         {
+            if (persistent && journal == "persist")
+            {
+                continue; // the rollback itself has to write the journal header: see WhenTheRollbackCannotWriteTheNextOpenerFindsTheOldState
+            }
+
             int failures = 0;
             for (int nth = 1; nth < 100; nth++)
             {
@@ -78,6 +83,80 @@ public sealed class NewDatabaseFailureTests
 
             Assert.True(failures > 0 || call == FaultCall.Truncate, "no call failed");
         }
+    }
+
+    /// <summary>With every write failing, a rollback that must write cannot finish and the connection is unusable. The files must still hold the state before the transaction.</summary>
+    [Theory]
+    [InlineData("persist", false)]
+    [InlineData("persist", true)]
+    [InlineData("delete", true)]
+    public void WhenTheRollbackCannotWriteTheNextOpenerFindsTheOldState(string journal, bool existing)
+    {
+        int stuck = 0;
+        for (int nth = 1; nth < 40; nth++)
+        {
+            var mem = new MemoryVfs();
+            if (existing)
+            {
+                using Database d0 = Database.Open("n.db", new DatabaseOptions { Vfs = mem });
+                using Connection c0 = d0.Connect();
+                Exec(c0, "CREATE TABLE t(b)");
+                Exec(c0, "INSERT INTO t SELECT zeroblob(3000) FROM generate_series(1, 5)");
+            }
+
+            var fault = new FaultVfs(mem);
+            bool failed = false;
+            using (Database d = Database.Open("n.db", new DatabaseOptions { Vfs = fault }))
+            using (Connection c = d.Connect())
+            {
+                Exec(c, "PRAGMA journal_mode=" + journal);
+                fault.AddRule(new FaultRule { Call = FaultCall.Write, Nth = nth, ExtendedCode = VfsCodes.Full, Persistent = true });
+                try
+                {
+                    Exec(c, "BEGIN");
+                    Exec(c, existing ? "UPDATE t SET b = 1" : "CREATE TABLE t(b)");
+                    Exec(c, "INSERT INTO t SELECT zeroblob(3000) FROM generate_series(1, 40)");
+                    Exec(c, "COMMIT");
+                }
+                catch (OneLiteException e)
+                {
+                    failed = true;
+                    Assert.Equal(VfsCodes.Full, e.Code & 0xFF);
+                }
+
+                try
+                {
+                    if (failed && !c.AutoCommit)
+                    {
+                        Exec(c, "ROLLBACK");
+                    }
+                }
+                catch (OneLiteException)
+                {
+                    stuck++;
+                }
+            }
+
+            if (!failed)
+            {
+                continue;
+            }
+
+            // the disk works again
+            using Database r = Database.Open("n.db", new DatabaseOptions { Vfs = mem });
+            using Connection rc = r.Connect();
+            Assert.Equal(existing ? 1 : 0, Scalar(rc, "SELECT count(*) FROM sqlite_schema"));
+            if (existing)
+            {
+                Assert.Equal(15000, Scalar(rc, "SELECT sum(length(b)) FROM t"));
+            }
+
+            Exec(rc, "CREATE TABLE u(a)");
+            Exec(rc, "INSERT INTO u VALUES(1)");
+            Assert.Equal(1, Scalar(rc, "SELECT count(*) FROM u"));
+        }
+
+        Assert.True(stuck > 0, "no rollback failed");
     }
 
     [Theory]
