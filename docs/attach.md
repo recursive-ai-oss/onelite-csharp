@@ -18,7 +18,7 @@ names one database. `schema.sqlite_master` (or `sqlite_schema`) is that database
 
 - `ATTACH [DATABASE] expr AS name [KEY expr]`. The file name and the name are expressions evaluated when the statement runs (`?` works); a bare word
   stands for itself. NULL or an empty file name is a private temporary database; `:memory:` is a private in-memory database (journal mode `memory`).
-  `file:` URIs are read for the path and `mode=ro|rw|rwc|memory`.
+  `file:` URIs are read for the path and `mode=ro|rw|rwc|memory` (another value: `no such access mode: MODE`; `rw` never creates). From an in-memory database a named file is on the local file system, not in memory; in a browser it is refused (backup-blob.md, "Files named from an in-memory database").
 - Errors: `too many attached databases - max 10` (checked first), `database NAME is already in use` (any case; also `main` and `temp`),
   `unable to open database: FILE` (read-only open of a missing file), `file is not a database` (the file is read at ATTACH, so a wrong key fails here).
 - `DETACH [DATABASE] name`: `cannot detach database main`, `no such database: NAME` (also for `temp`), `database NAME is locked` while the database is in
@@ -39,7 +39,7 @@ names one database. `schema.sqlite_master` (or `sqlite_schema`) is that database
   super-journal, record its name in each journal and sync, write and sync each database, delete the super-journal (the commit point), retire
   each journal. In PERSIST mode the reused journal is cut right after the super-journal's name (a reader looks for the name at the end of the file)
   and retired by truncation, not by zeroing its header (both observed in the reference with `strace`; found by the kill campaign below, which
-  left the two files out of step before). A database in WAL mode, or `synchronous=OFF`, or `journal_mode=MEMORY/OFF`, commits on its own as in SQLite.
+  left the two files out of step before). In-memory and `journal_mode=MEMORY/OFF` databases take no part in the super-journal and the others still share it; with `synchronous=OFF` on any of them none is used. With an in-memory main database there is no super-journal at all (lang_attach: atomic within each file only): every file is locked before any database is committed, and in-memory databases commit last.
 - Main always starts a write transaction when a statement writes, even if only an attached database changes (one more RESERVED lock than SQLite takes).
 - **Async driver:** the attached databases' I/O is satisfied inline, as the temp database's is, so a statement that touches one blocks the thread on that
   file instead of returning *pending*, and a multi-database commit runs inline as a whole. Main's cache misses still suspend.

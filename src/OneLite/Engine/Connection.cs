@@ -121,7 +121,7 @@ public sealed partial class Database : IDisposable, IAsyncDisposable
             // database (here also held in memory). Nothing is created on disk for any of them.
             _memory = true;
             _path = "memory.db";
-            _vfs = new MemoryVfs();
+            _vfs = new MemoryVfs { IsEphemeral = true };
         }
     }
 
@@ -292,7 +292,7 @@ public sealed partial class Database : IDisposable, IAsyncDisposable
             Cipher = _options.Cipher,
         };
         // A private in-memory database belongs to its connection; only a shared-cache URI shares one between connections.
-        IVfs vfs = _memory && !_memoryShared ? new MemoryVfs() : _vfs;
+        IVfs vfs = _memory && !_memoryShared ? new MemoryVfs { IsEphemeral = true } : _vfs;
         return (po, vfs, busy);
     }
 
@@ -358,8 +358,30 @@ public sealed partial class Connection : IDisposable, IAsyncDisposable
     }
 
     /// <summary>Bytes of sort data kept in memory before a run is written out.</summary>
-    /// <summary>The VFS that files named in SQL (ATTACH, VACUUM INTO) are opened through.</summary>
-    internal IVfs AuxiliaryVfs => _sortVfs ?? FileVfs.Instance;
+    /// <summary>
+    /// The VFS that files named in SQL (ATTACH, VACUUM INTO) are opened through: the connection's own, except that an in-memory database's private
+    /// storage is not a place for named files, so those go to the local file system.
+    /// </summary>
+    internal IVfs AuxiliaryVfs => _sortVfs is null or MemoryVfs { IsEphemeral: true } ? NamedFileVfsOverride ?? FileVfs.Instance : _sortVfs;
+
+    /// <summary>Test seam: makes this thread of execution behave as in a browser for files named in SQL.</summary>
+    internal static readonly AsyncLocal<bool> SimulateBrowser = new();
+
+    /// <summary>
+    /// In a browser .NET's file API writes to memory that is gone with the page. From an in-memory database a file named in SQL would look saved
+    /// and not be, so it is refused. A database opened from a path keeps using that file system for its files.
+    /// </summary>
+    internal void RequireLastingFiles(string name)
+    {
+        if (_sortVfs is MemoryVfs { IsEphemeral: true } && NamedFileVfsOverride is null && (OperatingSystem.IsBrowser() || SimulateBrowser.Value))
+        {
+            throw new OneLiteException(ResultCode.CantOpen, "unable to open database: " + name,
+                "a browser has no lasting file system; open the database on an OPFS backend (OpfsAsyncVfs or OpfsSyncVfs), or pass your own storage as DatabaseOptions.Vfs, to keep named files");
+        }
+    }
+
+    /// <summary>Test seam: stands in for the local file system for an in-memory connection, so a crash in a commit can be simulated.</summary>
+    internal IVfs? NamedFileVfsOverride { get; set; }
 
     internal long SortMemoryLimit { get; set; } = 8L * 1024 * 1024;
     private readonly List<Statement> _statements = [];

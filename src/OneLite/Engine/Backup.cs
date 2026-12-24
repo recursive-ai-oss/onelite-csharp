@@ -31,7 +31,7 @@ public enum BackupStatus
 /// <para>
 /// Limits: the destination's page size can differ from the source's only when the destination has no pages yet and is not in WAL mode (otherwise
 /// the step fails with SQLITE_READONLY, as the reference does for WAL and in-memory destinations); usable page sizes must be equal otherwise. A
-/// source with no pages leaves the destination as it is. While a backup is unfinished its destination connection refuses statements on its
+/// source with no pages replaces the destination with an empty database of one page, in the destination's own geometry. While a backup is unfinished its destination connection refuses statements on its
 /// main database with SQLITE_LOCKED.
 /// </para>
 /// </summary>
@@ -240,21 +240,11 @@ public sealed class Backup : IDisposable
 
         _lastForeign = _sp.ForeignChanges;
         uint count = _sp.PageCount;
-        if (count == 0)
-        {
-            _srcPages = 0;
-            _done = true;
-            Close();
-            return BackupStatus.Done;
-        }
-
+        // A source with no pages is an empty database, and replaces the destination like any other (checked against the reference library): one
+        // page that holds an empty schema table, in the destination's own geometry.
+        bool empty = count == 0;
         _srcPages = count;
         int ps = _sp.PageSize;
-        if (_buf.Length != ps)
-        {
-            _buf = new byte[ps];
-            _cmp = new byte[ps];
-        }
 
         if (!_destOpen)
         {
@@ -285,7 +275,19 @@ public sealed class Backup : IDisposable
             }
         }
 
-        if (_dp.PageSize != ps || _dp.ReservedBytes != _sp.ReservedBytes)
+        if (empty)
+        {
+            count = 1;
+            ps = _dp.PageSize;
+        }
+
+        if (_buf.Length != ps)
+        {
+            _buf = new byte[ps];
+            _cmp = new byte[ps];
+        }
+
+        if (!empty && (_dp.PageSize != ps || _dp.ReservedBytes != _sp.ReservedBytes))
         {
             // Only a database with no pages yet can take another page geometry (the reference refuses for WAL and in-memory destinations too).
             if (!_dp.TrySetPageSize(ps, _sp.ReservedBytes))
@@ -306,7 +308,15 @@ public sealed class Backup : IDisposable
             uint pg = _next;
             if (pg != _dp.LockBytePage)
             {
-                await ReadPage(pg, _buf, sync, ct).ConfigureAwait(false);
+                if (empty)
+                {
+                    _dp.WriteEmptyImage(_buf);
+                }
+                else
+                {
+                    await ReadPage(pg, _buf, sync, ct).ConfigureAwait(false);
+                }
+
                 byte[] data = _buf;
                 await Run(_dp, () => _dp.PutPage(pg, data), sync, ct).ConfigureAwait(false);
             }

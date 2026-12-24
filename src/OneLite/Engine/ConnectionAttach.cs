@@ -159,33 +159,29 @@ public sealed partial class Connection
         string path = file;
         bool ro = OpenedReadOnly;
         bool memory = false;
+        bool mustExist = false;
         if (file.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
         {
-            // A URI: only the path and the mode parameter are read.
-            string rest = file[5..];
-            int q = rest.IndexOf('?', StringComparison.Ordinal);
-            string query = q >= 0 ? rest[(q + 1)..] : string.Empty;
-            path = q >= 0 ? rest[..q] : rest;
-            if (path.StartsWith("//", StringComparison.Ordinal))
+            path = ParseSqlUri(file, out string? m);
+            if (m is not null)
             {
-                int sl = path.IndexOf('/', 2);
-                path = sl < 0 ? string.Empty : path[sl..];
-            }
-
-            path = Uri.UnescapeDataString(path);
-            foreach (string kv in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (kv.StartsWith("mode=", StringComparison.Ordinal))
-                {
-                    string m = kv[5..];
-                    ro = m == "ro" || (OpenedReadOnly && m != "memory");
-                    memory |= m == "memory";
-                }
+                ro = m == "ro" || (OpenedReadOnly && m != "memory");
+                memory = m == "memory";
+                mustExist = m == "rw";
             }
         }
 
         memory |= path == ":memory:" || path.Length == 0;
-        IVfs vfs = memory ? new MemoryVfs() : _sortVfs ?? FileVfs.Instance;
+        if (!memory)
+        {
+            RequireLastingFiles(file);
+        }
+
+        IVfs vfs = memory ? new MemoryVfs { IsEphemeral = true } : AuxiliaryVfs;
+        if (mustExist && !memory && !vfs.Access(path, AccessMode.Exists))
+        {
+            throw new OneLiteException(ResultCode.CantOpen, "unable to open database: " + file);
+        }
         if (ro && !memory && !vfs.Access(path, AccessMode.Exists))
         {
             throw new OneLiteException(ResultCode.CantOpen, "unable to open database: " + file);
@@ -244,6 +240,37 @@ public sealed partial class Connection
         Attached.Sort(static (x, y) => x.Slot.CompareTo(y.Slot));
         AttachEpoch++;
         InvalidateSchema();
+    }
+
+    /// <summary>
+    /// A <c>file:</c> name given to ATTACH or VACUUM INTO (c3ref open, "URI filenames"): returns the path, and the <c>mode</c> parameter if there is one.
+    /// </summary>
+    internal static string ParseSqlUri(string name, out string? mode)
+    {
+        mode = null;
+        string rest = name[5..];
+        int q = rest.IndexOf('?', StringComparison.Ordinal);
+        string query = q >= 0 ? rest[(q + 1)..] : string.Empty;
+        string path = q >= 0 ? rest[..q] : rest;
+        if (path.StartsWith("//", StringComparison.Ordinal))
+        {
+            int sl = path.IndexOf('/', 2);
+            path = sl < 0 ? string.Empty : path[sl..];
+        }
+
+        foreach (string kv in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (kv.StartsWith("mode=", StringComparison.Ordinal))
+            {
+                mode = kv[5..];
+                if (mode is not ("ro" or "rw" or "rwc" or "memory"))
+                {
+                    throw new OneLiteException(ResultCode.Error, "no such access mode: " + mode);
+                }
+            }
+        }
+
+        return Uri.UnescapeDataString(path);
     }
 
     /// <summary>DETACH: closes the attached database <paramref name="name"/>.</summary>
@@ -383,7 +410,7 @@ public sealed partial class Connection
             }
         }
 
-        MultiCommit.CommitSync(pagers);
+        MultiCommit.CommitSync(pagers, _pager);
         foreach (AttachedDb a in Attached)
         {
             a.EndReadQuiet();

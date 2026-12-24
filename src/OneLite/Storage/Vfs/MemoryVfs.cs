@@ -22,6 +22,13 @@ public sealed class MemoryVfs : VfsBase
     /// <inheritdoc/>
     public override string Name { get; }
 
+    /// <summary>
+    /// True for the storage the engine makes for an in-memory database. A file the user names in SQL (<c>ATTACH</c>, <c>VACUUM INTO</c>) does not
+    /// belong there: it goes to the local file system. A memory VFS the caller supplied keeps receiving those files.
+    /// The ADO.NET package (RecursiveAI.OneLite.Data) sets this too, and may run with a later core than it was built against: keep the name and meaning.
+    /// </summary>
+    internal bool IsEphemeral { get; init; }
+
     /// <inheritdoc/>
     public override VfsCaps Caps => VfsCaps.Sync | VfsCaps.Async | VfsCaps.SharedMemory | VfsCaps.BlockingOk;
 
