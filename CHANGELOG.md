@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Browser database import rejects an image with fewer pages than its header records, and a failed import leaves an empty file instead of part of a database.
 - `VACUUM INTO 'file'` on an in-memory connection now writes the file. 1.0.1 and earlier reported success without writing one.
 - `ATTACH 'file'` on an in-memory connection now opens or creates the file on disk. 1.0.1 and earlier attached an empty database held in memory and reported success, so reads found nothing and writes were lost.
 - With an in-memory main database, a commit no longer uses a super-journal (each file is atomic by itself, as in the reference); a busy attached file leaves the in-memory database uncommitted.

@@ -55,7 +55,7 @@ The Standard defines what the APIs do, and says little about the storage underne
 
 `DatabaseTransfer` moves whole database files:
 
-* `ImportAsync(vfs, path, bytes | stream)`: checks the 100-byte header (magic, valid page size, length a whole number of pages for bytes; for a stream the length is checked at the end and a partial file is emptied), takes the exclusive lock (BUSY if any connection has the database open), deletes a stale `-journal` and `-wal` (they would be replayed over the new pages), truncates, writes in 64 KiB chunks, syncs. It is not atomic: import to a new name and open that if an interrupted import must not touch the old file.
+* `ImportAsync(vfs, path, bytes | stream)`: checks the 100-byte header (magic, valid page size, length a whole number of pages for bytes; for a stream the length is checked at the end and a partial file is emptied), takes the exclusive lock (BUSY if any connection has the database open), deletes a stale `-journal` and `-wal` (they would be replayed over the new pages), truncates, writes in 64 KiB chunks, syncs. An image with fewer pages than its header records (when the header count is valid, fileformat2) is rejected, and an import that fails after it began writing leaves the file empty. It is not atomic: import to a new name and open that if an interrupted import must not touch the old file.
 * `ExportAsync(vfs, path[, stream])`: reads through a pager inside a read transaction, so the result is the committed state: a hot journal is rolled back first and, in WAL mode, committed frames of the log are included. The output is a standalone file. It copies page by page and does not hold a write lock, so writers are not blocked beyond the reader's shared lock.
 
 ## The headless test host
