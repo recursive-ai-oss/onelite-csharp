@@ -397,7 +397,8 @@ public sealed partial class Pager
 
                     if (_spFrame != null)
                     {
-                        _spStep = 2;
+                        // a new database's journal must be durable before its first page is written
+                        _spStep = JournalsNewDatabase && (_jfile == null || _jUnsynced) ? 1 : 2;
                         break;
                     }
 
