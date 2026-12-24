@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using RecursiveAI.OneLite.Storage.Pager;
 
 namespace RecursiveAI.OneLite.Storage.Vfs.Browser;
@@ -34,6 +35,8 @@ public static class DatabaseTransfer
         {
             throw NotADb($"the length {database.Length} is not a whole number of {pageSize}-byte pages");
         }
+
+        CheckComplete(database.Span, database.Length / pageSize);
 
         int at = 0;
         await ImportCoreAsync(vfs, path, (buf, _) =>
@@ -87,6 +90,16 @@ public static class DatabaseTransfer
         {
             await EmptyAsync(vfs, path).ConfigureAwait(false);
             throw NotADb($"the stream ended in the middle of a page ({total} bytes of {pageSize}-byte pages)");
+        }
+
+        try
+        {
+            CheckComplete(head, total / pageSize);
+        }
+        catch (OneLiteException)
+        {
+            await EmptyAsync(vfs, path).ConfigureAwait(false);
+            throw;
         }
     }
 
@@ -163,6 +176,7 @@ public static class DatabaseTransfer
     private static async ValueTask ImportCoreAsync(IVfs vfs, string path, Func<Memory<byte>, CancellationToken, ValueTask<int>> next, CancellationToken ct)
     {
         IVfsFile file = await vfs.OpenAsync(path, VfsOpenOptions.ReadWrite | VfsOpenOptions.Create | VfsOpenOptions.MainDb, ct).ConfigureAwait(false);
+        bool destroyed = false;
         try
         {
             if (!await file.LockAsync(LockLevel.Shared, ct).ConfigureAwait(false) || !await file.LockAsync(LockLevel.Exclusive, ct).ConfigureAwait(false))
@@ -179,6 +193,7 @@ public static class DatabaseTransfer
                 }
             }
 
+            destroyed = true;
             await file.TruncateAsync(0, ct).ConfigureAwait(false);
             byte[] buffer = new byte[Chunk];
             long offset = 0;
@@ -196,6 +211,20 @@ public static class DatabaseTransfer
             }
 
             await file.SyncAsync(SyncMode.Full, ct).ConfigureAwait(false);
+        }
+        catch when (destroyed)
+        {
+            // Part of a database must not be left to be opened as one.
+            try
+            {
+                await file.TruncateAsync(0, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is VfsException or PowerLossException)
+            {
+                // The failure being reported is the one that matters.
+            }
+
+            throw;
         }
         finally
         {
@@ -275,6 +304,17 @@ public static class DatabaseTransfer
         }
 
         return size;
+    }
+
+    // fileformat2 "in-header database size": the page count in the header counts only when version-valid-for matches the change counter; fewer
+    // pages than that means the image was cut short.
+    private static void CheckComplete(ReadOnlySpan<byte> head, long pages)
+    {
+        uint said = BinaryPrimitives.ReadUInt32BigEndian(head[28..]);
+        if (BinaryPrimitives.ReadUInt32BigEndian(head[24..]) == BinaryPrimitives.ReadUInt32BigEndian(head[92..]) && said > pages)
+        {
+            throw NotADb($"the database is cut short: its header says {said} pages and there are {pages}");
+        }
     }
 
     private static OneLiteException NotADb(string detail) => new(ResultCode.NotADb, "file is not a database", detail);
