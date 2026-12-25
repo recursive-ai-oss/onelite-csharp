@@ -117,7 +117,6 @@ public sealed class PageFrame
 
     // The page is dirty and its original is in the journal, but that part of the journal is not yet durable: writing the page to the database
     // file now would break atomiccommit §3.7.
-    internal bool NeedSync;
     internal int SavedLevel;
     internal Pager? Owner;
 

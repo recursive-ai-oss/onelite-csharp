@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **Saved data could be damaged by a transaction larger than the page cache**, in DELETE, TRUNCATE or PERSIST journal mode: changed pages could be written to the database file before the rollback journal that protects them was synced. A killed process, a power loss or a plain `ROLLBACK` could then leave rows from before the transaction broken or changed. Versions 1.0.0 and 1.0.1 are affected. Run `PRAGMA integrity_check` to check a database; it finds structural damage, but a page holding only old content may pass it, so compare important data too.
+- At `synchronous=OFF`, a process killed after a large transaction had written to the database file more than once now recovers: the journal stays one segment, so every original in it is played back.
+- A transaction that only added pages and outgrew the cache can be rolled back and recovered (it failed with `NullReferenceException`).
 - A process killed during the first commit to a new database no longer leaves a half-written file: the commit is journaled, recovery empties the file, and the journal a killed `sqlite3` leaves at that point is recovered too.
 - A failed or rolled-back first write to a new database reports the I/O or "database or disk is full" error and leaves the file empty, instead of throwing `NullReferenceException` or leaving part of a database.
 - Browser database import rejects an image with fewer pages than its header records, and a failed import leaves an empty file instead of part of a database.
