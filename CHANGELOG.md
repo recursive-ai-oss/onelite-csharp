@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [1.0.1] - 2026-12-14
 
+Known issue: in the DELETE, TRUNCATE and PERSIST journal modes, data saved earlier can be damaged when a transaction larger than the page cache (about 2 MB by default) doesn't complete: because it is rolled back, the program is killed or crashes, or the power fails. The damage is lasting. `Database.Open` and the ADO.NET package use DELETE mode for new files. `Database.OpenAsync` uses WAL mode by default. What to do: [docs/known-issues.md](docs/known-issues.md).
+
 ### Fixed
 
 - `ALTER TABLE ... ADD COLUMN` on a table with table-level constraints (`PRIMARY KEY(a, b)`, `UNIQUE`, `CHECK`, `FOREIGN KEY`, named constraints) no longer fails with "error in t after rename: near ...: syntax error". The column is stored before the first table constraint, with the same text the reference writes to `sqlite_schema`.
@@ -15,6 +17,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Documentation: `PRAGMA foreign_key_check` and `foreign_key_list` are supported (a line said they were not), and the row-mapping docs state that columns match members by name ignoring case, with no snake_case conversion (use `[OneLiteColumn]` or an `AS` alias); `docs/write-path.md` lists only the statements that are still refused.
 
 ## [1.0.0] - 2026-11-04
+
+Known issue: in the DELETE, TRUNCATE and PERSIST journal modes, data saved earlier can be damaged when a transaction larger than the page cache (about 2 MB by default) doesn't complete: because it is rolled back, the program is killed or crashes, or the power fails. The damage is lasting. `Database.Open` and the ADO.NET package use DELETE mode for new files. `Database.OpenAsync` uses WAL mode by default. What to do: [docs/known-issues.md](docs/known-issues.md).
 
 First stable release. The `RecursiveAI.OneLite.SQLitePCLRaw` adapter and the `RecursiveAI.OneLite.Cli` tool (`onelite`) are published for the first time. Known gaps (speed rows over the targets) are listed in the README and docs/benchmarks.md.
 

@@ -110,7 +110,7 @@ else `SQLITE_NOTADB` "file is not a database" (wrong key, wrong settings, or an 
 After decoding, the header's page size must equal the cipher's and its reserve must be at least the cipher's reserve, else `SQLITE_CORRUPT`. A later page that fails its MAC is `SQLITE_CORRUPT` naming the page in `Detail`.
 If another process changes the file's salt (a rekey), the next transaction derives a new codec from the new salt and the same key.
 
-## Rekey (online, crash-safe)
+## Rekey (online)
 
 `Pager.Rekey(newKey, newSettings?)` (re-entrant, inside a write transaction), `RekeySync` and `RekeyAsync` (their own transaction). The page size and plaintext header size cannot change; digests and iterations can.
 The salt is kept unless the new key brings one, so the file stays recognisable and a plaintext header keeps matching its salt.
@@ -122,10 +122,10 @@ Protocol: a rekey is one ordinary write transaction in which every page of the d
 - pages already written with the new key are tracked in a bit set, so a page that was spilled and is read again in the same transaction decodes with the new key;
 - at commit the new codec becomes the codec (`EndRekey`), at rollback it is discarded.
 
-Crash safety needs nothing beyond the usual commit rules, because playback and checkpoint copy stored bytes. Rollback mode: before the journal is retired the file is the old file plus new-key pages that the
-hot journal overwrites with old-key pages (all of them were journaled), so recovery returns the old key's file entire; after the commit point it is the new file. WAL mode: the rekey commit's frames are either
-published (new key; older frames of the same pages are shadowed, and a checkpoint that stops half way leaves the WAL intact over a mixed database file) or never published (old key). Either way the file opens
-under exactly one key and holds every committed transaction. `journal_mode = OFF` and `MEMORY` are refused (`SQLITE_MISUSE`): their recovery promises nothing. A rekey of a database that has no page on disk yet just
+Playback and checkpoint copy stored bytes. Rollback mode: before the journal is retired the file is the old file plus new-key pages that the
+hot journal overwrites with old-key pages (for a file larger than the page cache see [known issues](known-issues.md)); after the commit point it is the new file. WAL mode: the rekey commit's frames are either
+published (new key; older frames of the same pages are shadowed, and a checkpoint that stops half way leaves the WAL intact over a mixed database file) or never published (old key).
+`journal_mode = OFF` and `MEMORY` are refused (`SQLITE_MISUSE`): their recovery promises nothing. A rekey of a database that has no page on disk yet just
 replaces the key. A reader that holds the old key and an older WAL snapshot keeps reading its snapshot; its next transaction fails with `SQLITE_NOTADB`, as a wrong key does.
 
 Tests: `EncryptedPagerTests.CrashDuringRekeyOpensUnderExactlyOneKey` (every storage call of a rekey is a crash point under drop-unsynced, keep-all, reordered and torn-sector policies; rollback and WAL modes, small caches that force spills), and the

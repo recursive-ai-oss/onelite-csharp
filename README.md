@@ -16,6 +16,16 @@ SQLCipher-compatible encryption, real async and a vector table.
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)](#install)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
+> **Known issue in OneLite 1.0.0 and 1.0.1:** in the DELETE, TRUNCATE and PERSIST journal modes, data saved earlier can be damaged when a transaction larger than the page cache (about 2 MB by default) doesn't complete: because it is rolled back, the program is killed or crashes, or the power fails. The damage is lasting. `Database.Open` and the ADO.NET package use DELETE mode for new files. `Database.OpenAsync` uses WAL mode by default.
+>
+> What to do now: run `PRAGMA journal_mode=WAL` once for each database file. The file keeps the setting. In our tests, killing the process hundreds of times in WAL mode caused no damage and lost no commit. We haven't tested power loss.
+>
+> If you can't use WAL, set `PRAGMA cache_size` on every connection to more than the size of the database plus what a transaction adds.
+>
+> If a large transaction didn't complete in one of these three modes, run `PRAGMA integrity_check`. Any answer other than `ok` means the file is damaged. `ok` rules out structural damage, but not a changed value, so compare important data with a backup. Neither setting repairs a file that is already damaged.
+>
+> Version 1.0.2 will fix this.
+
 ```csharp
 using RecursiveAI.OneLite;
 
@@ -65,9 +75,6 @@ RecursiveAI.OneLite.SQLitePCLRaw.OneLiteBatteries.Init();   // instead of SQLite
 - **Runs anywhere .NET runs.** No native binary to ship or match to a
   platform: NativeAOT, trimming, and the browser over the origin private
   file system ([platforms](docs/platforms.md), [browser](docs/browser.md)).
-- **Durable.** Process kills and injected faults (torn writes, lost and
-  reordered syncs), judged by `sqlite3`: no corruption and no lost
-  acknowledged commit ([durability](docs/durability.md)).
 - **Improvements you opt into.** Row-level `BEGIN CONCURRENT` writers
   ([concurrency](docs/concurrency.md)), SQLCipher-4-compatible encryption
   ([encryption](docs/encryption.md)), real async over a pluggable file

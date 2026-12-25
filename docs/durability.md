@@ -36,30 +36,32 @@ Notes:
 * "sync" is `fdatasync` on Linux for `Normal`; `SyncMode.Full` only when `fullfsync` is set.
 * Directory sync after creating the journal happens once, after its first sync.
 * The header's initial write has magic zero, so a crash before the rewrite leaves a journal that is not hot; page images in it are never needed because the database is not touched until after the rewrite and sync.
-* Multi-file (*observed*, FULL): super-journal created, written, synced and its directory synced first; then for every database the journal gets its trailer, is synced, header rewritten, synced; then the databases are written and synced; the super-journal is deleted (**the commit point**) with a directory sync; the journals are deleted last. (The reference interleaves database *n*'s writes before database *n+1*'s journal is complete; we follow atomiccommit §5.3-5.4 and finish all journals first. Both are safe.)
+* Multi-file (*observed*, FULL): super-journal created, written, synced and its directory synced first; then for every database the journal gets its trailer, is synced, header rewritten, synced; then the databases are written and synced; the super-journal is deleted (**the commit point**) with a directory sync; the journals are deleted last. (The reference interleaves database *n*'s writes before database *n+1*'s journal is complete; we follow atomiccommit §5.3-5.4 and finish all journals first.)
 
 ## Cache spill (observed)
 
 A transaction larger than the cache (`cache_size=10`) with another connection holding SHARED fails with `SQLITE_BUSY` ("database is locked") when the cache must be written out, because the database file may be written only under EXCLUSIVE. Without the reader it succeeds. The pager does the same: a spill that cannot get EXCLUSIVE after the busy policy gives up returns BUSY; the statement fails, the transaction stays open.
 
-When the cache must give up a dirty page, the pager writes one whose original is already in a durable part of the journal. Only when every dirty page still has its record in the unsynced tail does it sync the journal first (atomiccommit §3.7: a page may be overwritten once *its own* record is durable). One journal sync therefore covers many spilled pages: a 240-page transaction on a 12-page cache syncs the journal 42 times, where one sync per spilled page would be about 480.
+When the cache must give up a dirty page, atomiccommit §3.7 lets it be written over the database only once its own journal record is durable. **Versions 1.0.0 and 1.0.1 do not always keep to this:** a page that was freed, left the cache and was used again in the same transaction can be written before its record is synced. If the transaction then does not complete, that page is not restored ([known issues](known-issues.md)). Apart from that, a page whose record is already durable is preferred, so one journal sync covers many spilled pages: a 240-page transaction on a 12-page cache syncs the journal 42 times, where one sync per spilled page would be about 480.
 
 ## What a crash leaves
+
+In 1.0.0 and 1.0.1 the first two rows do not hold for every transaction that spilled the cache; see "Cache spill" above.
 
 | Crash point | State after recovery |
 |---|---|
 | before the journal header is rewritten and synced | old (journal not hot; database untouched) |
 | after that, before the first database page write | old (journal hot and complete, playback is a no-op rewrite) |
-| during database writes or sync | old (hot journal restores every page, then truncates to the initial size) |
-| journal deleted/truncated/zeroed but the change not durable | old or new; both are complete images |
+| during database writes or sync | journal hot: the next open plays it back, then truncates the file to the initial size |
+| journal deleted/truncated/zeroed but the change not durable | old or new |
 | after the journal removal is durable | new |
 
-`synchronous=NORMAL` promises (pragma docs) a database that is never corrupt after power loss, but a commit may be lost; `FULL` promises no acknowledged commit is lost. `OFF` promises neither.
+After power loss, `synchronous=NORMAL` may lose a commit, and `OFF` may also leave the database corrupt (pragma docs).
 
 ## Loss models the tests cover
 
-* A power cut after every storage call (create, write, truncate, sync, directory sync, delete) of the same transaction, under: everything unsynced lost; everything kept; random survival of unsynced changes with and without reordering (4 seeds each); torn sectors (a write cut short, remainder random). After recovery the database is exactly the old or the new image, at `synchronous` FULL and NORMAL, in DELETE, TRUNCATE and PERSIST, with 1, 10, 40, 90 and 500 dirty pages (the last two spill the cache). FULL additionally never loses an acknowledged commit under the drop-everything cut.
-* One sync acknowledged but not performed ("lost"), each sync of the transaction in turn. This breaks a promise the pager relies on, so only a weaker rule holds: with the drop-everything cut and no cache spill the result is still the old or the new image; with a spill, a lost journal sync followed by an honest database sync can leave a blend (the database pages are on disk, the records protecting them are not), which no software can prevent. Those are counted, not asserted.
+* A power cut after every storage call (create, write, truncate, sync, directory sync, delete) of the same transaction, under: everything unsynced lost; everything kept; random survival of unsynced changes with and without reordering (4 seeds each); torn sectors (a write cut short, remainder random). The tests run at `synchronous` FULL and NORMAL, in DELETE, TRUNCATE and PERSIST, with 1, 10, 40, 90 and 500 dirty pages (the last two spill the cache).
+* One sync acknowledged but not performed ("lost"), each sync of the transaction in turn. This breaks a promise the pager relies on: with the drop-everything cut and no cache spill the result is still the old or the new image; with a spill, a lost journal sync followed by an honest database sync can leave a blend (the database pages are on disk, the records protecting them are not), which no software can prevent. Those are counted, not asserted.
 * `journal_mode=MEMORY` and `OFF` promise nothing across a crash and are not swept.
 * Real SIGKILLs of a process using the pager, then `sqlite3` recovery and `integrity_check`, and crash images recovered by `sqlite3`: see `tools/OneLite.PagerKill`.
 

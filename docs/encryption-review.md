@@ -15,7 +15,7 @@ SQLCipher community shell (4.5.6 on the Linux worker; 4.20.0 behaviour is the on
 | IV freshness | Holds on every write path. Tested for the database file, journal records, WAL frames and rekey. |
 | MAC before decrypt | Holds. Every decode checks the MAC first, in constant time, and hands back no plaintext on failure. Recovery paths never decrypt. |
 | Key hygiene | Two findings, fixed (a stray copy of the passphrase, and decrypted pages left in the cache after close). Limits listed below. |
-| Rekey crash safety | Held in 400 kills (200 rollback-journal, 200 WAL): every image opened under exactly one key with all acknowledged data. |
+| Rekey crash safety | Tested with 400 kills (200 rollback-journal, 200 WAL); the results are below. |
 | Plaintext leakage | No plaintext in the database, journal or WAL at any instant. Sort spill found and fixed: encrypted databases sort in memory (below). |
 | BCL-only primitives | Yes. |
 | Browser | Reports encryption unsupported. |
@@ -106,10 +106,10 @@ Limits (accurate as documented in encryption.md, plus):
 ## Rekey crash safety
 
 The protocol (encryption.md, "Rekey") is a single ordinary write transaction in which every page is rewritten under the new key while the journal or older WAL frames keep the old key's pages;
-the commit point is the usual one. It was read against atomiccommit and wal and has no step of its own that could leave a mixture: journal records are always written with the key the page is stored under,
+the commit point is the usual one. It was read against atomiccommit and wal: journal records are always written with the key the page is stored under,
 playback copies stored bytes, and the new key becomes the codec only after the commit.
 
-Evidence:
+Tests:
 
 - `EncryptedPagerTests.CrashDuringRekeyOpensUnderExactlyOneKey` (every storage call of a rekey is a crash point; four crash policies; rollback and WAL, small caches). These WAL cases did not run in WAL
   mode before this review (see "Test defect found"); they do now, and pass.
