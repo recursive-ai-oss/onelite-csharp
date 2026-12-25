@@ -24,6 +24,10 @@ If you cannot update yet:
 - Run `PRAGMA journal_mode=WAL` once for each database file (the file keeps the setting). If you cannot use WAL, set `PRAGMA cache_size` on every connection to more than the size of the database plus what a transaction adds.
 - Run `PRAGMA incremental_vacuum` on its own, outside a transaction.
 
+## A WAL database can refuse to open after a power loss
+
+If the power fails while a checkpoint is writing the first page of the database file, and the disk leaves that page torn, OneLite answers "file is not a database". No data is lost: the write-ahead log still holds the page. Keep the `-wal` file, and open the database once with the `sqlite3` tool, for example with `PRAGMA integrity_check`; it recovers the file, and OneLite can open it again. A program that is killed does not cause this. All versions up to 1.0.2 are affected.
+
 ## Slower benchmark rows
 
 A few benchmark rows are slower than the native library by more than the project's targets (engine 1.5x, app 1.25x): `prepare_cold`, the first prepare of new statement text (x64 engine 2.69x, app 1.80x); `fts5_top10` (app 1.71x x64, 2.13x arm64; engine 1.94x arm64); and on arm64 `prepare_cold` (app 1.51x), `lookup_index` (engine 1.52x, app 1.35x) and `insert_tx_100k` (engine 1.50x). The geometric means are below native on both machines (x64 engine 0.73x, app 0.74x; arm64 0.89x, 0.93x; `open_time`, a report-only row, excluded). See [benchmarks.md](benchmarks.md).

@@ -26,6 +26,9 @@ public sealed class NewDatabaseFailureTests
 
     private static int Length(MemoryVfs mem, string path = "n.db") => mem.Export(path)?.Length ?? 0;
 
+    // As in the reference, a COMMIT that fails only while it retires its journal reports the error although the changes are saved; the detail says so.
+    private static bool Saved(OneLiteException e) => e.Detail.Contains("the transaction is committed", StringComparison.Ordinal);
+
     [Theory]
     [InlineData(FaultCall.Write, VfsCodes.IoErr, false)]
     [InlineData(FaultCall.Write, VfsCodes.Full, false)]
@@ -65,6 +68,12 @@ public sealed class NewDatabaseFailureTests
                 {
                     failures++;
                     Assert.Equal(code, e.Code & 0xFF);
+                    if (Saved(e))
+                    {
+                        Assert.True(c.AutoCommit);
+                        Assert.Equal(40, Scalar(c, "SELECT count(*) FROM t"));
+                        continue;
+                    }
                 }
 
                 if (!c.AutoCommit)
@@ -106,6 +115,7 @@ public sealed class NewDatabaseFailureTests
 
             var fault = new FaultVfs(mem);
             bool failed = false;
+            bool saved = false;
             using (Database d = Database.Open("n.db", new DatabaseOptions { Vfs = fault }))
             using (Connection c = d.Connect())
             {
@@ -121,6 +131,7 @@ public sealed class NewDatabaseFailureTests
                 catch (OneLiteException e)
                 {
                     failed = true;
+                    saved = Saved(e);
                     Assert.Equal(VfsCodes.Full, e.Code & 0xFF);
                 }
 
@@ -145,8 +156,12 @@ public sealed class NewDatabaseFailureTests
             // the disk works again
             using Database r = Database.Open("n.db", new DatabaseOptions { Vfs = mem });
             using Connection rc = r.Connect();
-            Assert.Equal(existing ? 1 : 0, Scalar(rc, "SELECT count(*) FROM sqlite_schema"));
-            if (existing)
+            Assert.Equal(existing || saved ? 1 : 0, Scalar(rc, "SELECT count(*) FROM sqlite_schema"));
+            if (saved)
+            {
+                Assert.Equal(existing ? 120005 : 120000, Scalar(rc, "SELECT sum(length(b)) FROM t"));
+            }
+            else if (existing)
             {
                 Assert.Equal(15000, Scalar(rc, "SELECT sum(length(b)) FROM t"));
             }
@@ -156,7 +171,8 @@ public sealed class NewDatabaseFailureTests
             Assert.Equal(1, Scalar(rc, "SELECT count(*) FROM u"));
         }
 
-        Assert.True(stuck > 0, "no rollback failed");
+        // a new database has nothing to write back, and a PERSIST journal that cannot be cleared is deleted instead
+        Assert.True(stuck > 0 || !existing, "no rollback failed");
     }
 
     [Theory]
