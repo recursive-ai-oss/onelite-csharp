@@ -10,9 +10,9 @@ If you can't use WAL, set `PRAGMA cache_size` on every connection to more than t
 
 Separately, don't run `PRAGMA incremental_vacuum` in the same transaction as other changes, with or without a savepoint. Rolling back to the savepoint can damage the file in any journal mode, and so can a crash during `COMMIT` in the DELETE, TRUNCATE and PERSIST modes. Run it on its own, outside a transaction.
 
-In any journal mode, a write cancelled through a `CancellationToken` can also damage data: if the transaction is then committed, or if the same write is run again on the open database. Don't pass a token to statements that write; inside `WriteAsync`, check it between statements. If a write was cancelled, roll the transaction back, then close the database and open it again before writing.
+In any journal mode, a write cancelled through a `CancellationToken` can damage data. Outside a transaction, a half-finished write can be saved, for example a row without its index entry. Inside a transaction, it can be saved if the transaction is committed, or if the same write is run again on the open database. Don't pass a token to statements that write; inside `WriteAsync`, check it between statements. If a write inside a transaction was cancelled, roll the transaction back, then close the database and open it again before writing.
 
-If a large transaction didn't complete in one of these three modes, run `PRAGMA integrity_check`. Any answer other than `ok` means the file is damaged. `ok` rules out structural damage, but not a changed value, so compare important data with a backup. Neither setting repairs a file that is already damaged.
+If one of these may have happened, run `PRAGMA integrity_check` with the `sqlite3` tool: in 1.0.0 and 1.0.1, OneLite's own check can answer `ok` although index entries are missing. Any answer other than `ok` means the file is damaged. If missing index entries are the only problem, `REINDEX` repairs them. `ok` rules out structural damage, but not a changed value, so compare important data with a backup. Neither setting repairs a file that is already damaged.
 
 Version 1.0.2 will fix this.
 
