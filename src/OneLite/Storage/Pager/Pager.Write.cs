@@ -862,12 +862,15 @@ public sealed partial class Pager
         _incremental = sp.Incremental;
         _spLevel = level;
         _spCur = sp.Serial;
-        int outer = level > 1 ? _sps[level - 2].Serial : 0;
+
+        // A page changed since this savepoint was opened has no copy left for it, and an outer savepoint may never have had one (the page was
+        // first changed inside this one). Forget that it was saved, so that its next change saves it again; a second copy does no harm, since
+        // the oldest is applied last.
         foreach (PageFrame f in _frames)
         {
             if (f.SavedLevel >= sp.Serial)
             {
-                f.SavedLevel = outer;
+                f.SavedLevel = 0;
             }
         }
 
