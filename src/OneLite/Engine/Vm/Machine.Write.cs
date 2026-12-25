@@ -364,6 +364,8 @@ internal sealed partial class Machine
                 return DoPragmaVar(ref ins);
             case Op.PragmaIntegrity:
                 return DoPragmaIntegrity(ref ins);
+            case Op.IntegrityNote:
+                return DoIntegrityNote(ref ins);
             case Op.Vacuum:
                 _conn.ConcOpaque("vacuums");
                 return ins.P2 != 0 ? DoVacuumInto(ins.P1, ins.P2) : DoVacuum(ins.P1);

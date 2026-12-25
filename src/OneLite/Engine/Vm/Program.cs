@@ -168,6 +168,9 @@ internal enum Op : byte
     PragmaOp,
     PragmaVar,
     PragmaIntegrity,
+
+    /// <summary>A finding of integrity_check: adds P4 ({0} replaced by register P1) unless register P1 is fine by P3 (0: equals register P2; 1: is not a number; 2: is not NULL; 3: never).</summary>
+    IntegrityNote,
     Vacuum,
 
     /// <summary>PRAGMA incremental_vacuum: P1 = database slot, P4 = how many pages to free (0 = all). The number freed goes to register P2.</summary>

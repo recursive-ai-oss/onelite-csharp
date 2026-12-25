@@ -97,13 +97,16 @@ internal sealed partial class Compiler
             EmitPragmaTransaction(ReadFlags);
             int ib = NewReg();
             int again = NewLabel(), fin = NewLabel();
+            var call = new PragmaCall(name, ps.Value?.Text, SlotOfSchema(ps.Schema));
+            Emit(Op.PragmaIntegrity, ib, again, 1, call);
+            EmitContentCheck(call.Db, indexContent: name == "integrity_check");
             Mark(again);
-            Emit(Op.PragmaIntegrity, ib, fin, 0, new PragmaCall(name, ps.Value?.Text, SlotOfSchema(ps.Schema)));
+            Emit(Op.PragmaIntegrity, ib, fin, 0, call);
             Emit(Op.ResultRow, ib, 1);
             Emit(Op.Goto, 0, again);
             Mark(fin);
             Emit(Op.Halt);
-            return new VmProgram { Code = Finish(), RegisterCount = _nReg + 1, ColumnNames = [name], ResultBase = ib, ResultCount = 1, ParameterNames = [], Encoding = _enc };
+            return new VmProgram { Code = Finish(), RegisterCount = _nReg + 1, Cursors = [.. _cursors], ColumnNames = [name], ResultBase = ib, ResultCount = 1, ParameterNames = [], Encoding = _enc };
         }
 
         if (name == "foreign_key_list")

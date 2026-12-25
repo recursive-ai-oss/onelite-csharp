@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Buffers.Binary;
 using System.Globalization;
+using RecursiveAI.OneLite.Storage.Record;
 using RecursiveAI.OneLite.Storage;
 using RecursiveAI.OneLite.Storage.BTree;
 using RecursiveAI.OneLite.Planning;
@@ -530,14 +531,17 @@ internal sealed partial class Machine
 
     private List<string>? _integrityRows;
     private int _integrityPos;
+    private int _integrityLimit;
 
     // PRAGMA integrity_check and quick_check: one row per problem, or "ok". The structural check reads every page of every tree.
     private RunResult DoPragmaIntegrity(ref Instr ins)
     {
         var call = (PragmaCall)ins.P4!;
-        if (_integrityRows is null)
+        // P3 = 1: check the structure of the trees; the checks of rows against indexes follow only if it is sound.
+        if (ins.P3 == 1)
         {
             var rows = new List<string>();
+            _integrityLimit = call.Arg is not null && int.TryParse(call.Arg, out int n) && n > 0 ? n : 100;
             if (_conn.PagerOf(call.Db).PageCount != 0)
             {
                 BtContext ctx = call.Db == 0 ? _conn.Context! : _conn.ContextOf(call.Db);
@@ -567,7 +571,6 @@ internal sealed partial class Machine
                     }
                 }
 
-                int limit = call.Arg is not null && int.TryParse(call.Arg, out int n) && n > 0 ? n : 100;
                 _conn.PagerOf(call.Db).RequireBlockingBackend("integrity_check");
                 var chk = new BtIntegrity(ctx, _conn.PagerOf(call.Db).ExecuteSync);
                 chk.Check(trees);
@@ -575,17 +578,19 @@ internal sealed partial class Machine
                 if (problems.Count > 0)
                 {
                     rows.Add("*** in database " + cat.SchemaName(call.Db) + " ***");
-                    rows.AddRange(problems.Take(limit));
+                    rows.AddRange(problems.Take(_integrityLimit));
                 }
-            }
-
-            if (rows.Count == 0)
-            {
-                rows.Add("ok");
             }
 
             _integrityRows = rows;
             _integrityPos = 0;
+            _pc = rows.Count > 0 ? ins.P2 : _pc + 1;
+            return RunResult.Done;
+        }
+
+        if (_integrityRows!.Count == 0)
+        {
+            _integrityRows.Add("ok");
         }
 
         if (_integrityPos >= _integrityRows.Count)
@@ -596,6 +601,25 @@ internal sealed partial class Machine
         }
 
         SetText(ref R[ins.P1], ref _own[ins.P1], _integrityRows[_integrityPos++]);
+        _pc++;
+        return RunResult.Done;
+    }
+
+    private RunResult DoIntegrityNote(ref Instr ins)
+    {
+        bool fine = ins.P3 switch
+        {
+            0 => R[ins.P1].IntValue == R[ins.P2].IntValue,
+            1 => R[ins.P1].Kind is not (StorageClass.Integral or StorageClass.Real),
+            2 => R[ins.P1].Kind != StorageClass.Null,
+            _ => false,
+        };
+        if (!fine && _integrityRows!.Count < _integrityLimit)
+        {
+            string text = (string)ins.P4!;
+            _integrityRows.Add(ins.P3 == 3 ? text.Replace("{0}", R[ins.P1].IntValue.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal) : text);
+        }
+
         _pc++;
         return RunResult.Done;
     }

@@ -95,6 +95,134 @@ internal sealed partial class Compiler
         return DdlProgram();
     }
 
+    // The rows of every table against its columns' constraints and its indexes (pragma integrity_check; quick_check leaves out the look-up of
+    // each row in each index). The number of entries of an index is compared first, which also finds an entry that has no row.
+    private void EmitContentCheck(int db, bool indexContent)
+    {
+        foreach (TableInfo t in _cat.DictOf(db).Values.Distinct())
+        {
+            if (t.View is not null || t.Virtual is not null || t.Unsupported is not null || t.Root <= 1)
+            {
+                continue;
+            }
+
+            _table = t;
+            _alias = t.Name;
+            SetColumns(true);
+            int tc = AddCursor(new CursorSpec { Table = t, Index = t.WithoutRowid ? t.PrimaryKey : null, IsIndexTree = t.WithoutRowid, Root = t.Root });
+            Emit(Op.OpenRead, tc);
+            var indexes = new List<(IdxW X, int Actual, int Expected)>();
+            foreach (IndexInfo ix in t.Indexes)
+            {
+                if (ix.Root == 0 || ix.Columns.Length == 0 || ix.KeyPlaceholder || (t.WithoutRowid && ReferenceEquals(ix, t.PrimaryKey)))
+                {
+                    continue;
+                }
+
+                int ic = AddCursor(new CursorSpec { Table = t, Index = ix, IsIndexTree = true, Root = ix.Root });
+                Emit(Op.OpenRead, ic);
+                var x = new IdxW { Info = ix, Cursor = ic };
+                if (t.WithoutRowid)
+                {
+                    x.Tail = [.. t.PrimaryKey!.Columns.Where(pc => Array.IndexOf(ix.Columns, pc) < 0)];
+                    x.KeyCount = ix.Columns.Length + x.Tail.Length;
+                }
+                else
+                {
+                    x.KeyCount = ix.Columns.Length + 1;
+                }
+
+                x.KeyBase = NewRegs(x.KeyCount);
+                x.Cond = NewReg();
+                int actual = NewReg(), expected = NewReg();
+                Emit(Op.Integer, 0, actual, 0, 0L);
+                Emit(Op.Integer, 0, expected, 0, 0L);
+                int counted = NewLabel(), one = NewLabel();
+                Emit(Op.Rewind, ic, counted);
+                Mark(one);
+                Emit(Op.AddImm, actual, 1);
+                Emit(Op.Next, ic, one);
+                Mark(counted);
+                indexes.Add((x, actual, expected));
+            }
+
+            _tableCursor = tc;
+            _colRegs = null;
+            var w = new WriteCtx { T = t, Cursor = tc };
+            int end = NewLabel(), loop = NewLabel();
+            Emit(Op.Rewind, tc, end);
+            Mark(loop);
+            foreach ((IdxW x, _, int expected) in indexes)
+            {
+                int skip = NewLabel();
+                if (x.Info.Where is not null)
+                {
+                    CompileInto(x.Info.Where, x.Cond);
+                    Emit(Op.IfNot, x.Cond, skip, 1);
+                }
+
+                Emit(Op.AddImm, expected, 1);
+                Mark(skip);
+            }
+
+            Emit(Op.Next, tc, loop);
+            Mark(end);
+            foreach ((IdxW x, int actual, int expected) in indexes)
+            {
+                Emit(Op.IntegrityNote, actual, expected, 0, "wrong # of entries in index " + x.Info.Name);
+            }
+
+            int row = NewReg(), value = NewReg();
+            Emit(Op.Integer, 0, row, 0, 0L);
+            int done = NewLabel(), each = NewLabel();
+            Emit(Op.Rewind, tc, done);
+            Mark(each);
+            Emit(Op.AddImm, row, 1);
+            for (int i = 0; i < t.Columns.Length; i++)
+            {
+                ColumnInfo col = t.Columns[i];
+                bool text = col.Affinity == Affinity.Text;
+                if (i == t.RowidAlias || col.Generated != GeneratedKind.None || !(col.NotNull || text))
+                {
+                    continue;
+                }
+
+                CompileTableColumn(i, value);
+                if (col.NotNull)
+                {
+                    Emit(Op.IntegrityNote, value, 0, 2, "NULL value in " + t.Name + "." + col.Name);
+                }
+
+                if (text)
+                {
+                    Emit(Op.IntegrityNote, value, 0, 1, "NUMERIC value in " + t.Name + "." + col.Name);
+                }
+            }
+
+            if (indexContent)
+            {
+                foreach ((IdxW x, _, _) in indexes)
+                {
+                    int found = NewLabel(), missing = NewLabel();
+                    EmitIndexKey(w, x, x.KeyBase, x.Cond, 0);
+                    if (x.Info.Where is not null)
+                    {
+                        Emit(Op.IfNot, x.Cond, found, 1);
+                    }
+
+                    Emit(Op.IdxProbe, x.Cursor, missing, x.KeyBase, null, x.KeyCount);
+                    Emit(Op.Goto, 0, found);
+                    Mark(missing);
+                    Emit(Op.IntegrityNote, row, 0, 3, "row {0} missing from index " + x.Info.Name);
+                    Mark(found);
+                }
+            }
+
+            Emit(Op.Next, tc, each);
+            Mark(done);
+        }
+    }
+
     // ANALYZE (lang_analyze): sqlite_stat1 gets one row per index, "rows avg1 avg2 ..." where avgK is the average number of rows per distinct
     // value of the first K columns, rounded up, and a row with only the row count for a table that has no index covering all of its rows.
     // Tables and indexes with no rows get no row. The numbers come from small SELECTs run as nested programs.
