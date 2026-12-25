@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-25
+
 This release fixes faults in 1.0.0 and 1.0.1 that can damage saved data. Please update. How to check your files: [docs/known-issues.md](docs/known-issues.md).
 
 ### Changed
