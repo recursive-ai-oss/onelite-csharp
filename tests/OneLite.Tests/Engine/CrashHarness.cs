@@ -17,6 +17,10 @@ internal sealed class CrashHarness
 {
     public const string Main = "a.db";
     public const string Other = "b.db";
+    public const string Third = "c.db";
+
+    /// <summary>Runs every crash point, with more draws of what a power cut loses; otherwise the sweeps of a large <see cref="Stride"/> take a sample.</summary>
+    public static bool Full { get; } = Environment.GetEnvironmentVariable("ONELITE_CRASH_FULL") == "1";
 
     public int PageSize { get; init; } = 4096;
 
@@ -31,6 +35,28 @@ internal sealed class CrashHarness
     public bool Encrypted { get; init; }
 
     public bool Attached { get; init; }
+
+    /// <summary>With <see cref="Attached"/>: a second attached file.</summary>
+    public bool ThreeFiles { get; init; }
+
+    /// <summary>The journal mode of the file attached as b, if it differs.</summary>
+    public JournalMode? OtherJournal { get; init; }
+
+    /// <summary>
+    /// Of the crash points at a plain write of 512 bytes or more, only every n-th is tried; all others (syncs, truncates, deletes, header writes,
+    /// the last calls) always are.
+    /// </summary>
+    public int Stride { get; init; } = 1;
+
+    /// <summary>Files that must have been written by the time the transaction is finished: the proof that it outgrew the page cache.</summary>
+    public string[] Spills { get; init; } = [];
+
+    /// <summary>The storage the running sweep works on, for a second connection.</summary>
+    public IVfs? Live { get; private set; }
+
+    public string[] Names => !Attached ? [Main] : ThreeFiles ? [Main, Other, Third] : [Main, Other];
+
+    private string[] Schemas => !Attached ? ["main"] : ThreeFiles ? ["main", "b", "c"] : ["main", "b"];
 
     /// <summary>Every connection goes through a storage layer without shared memory.</summary>
     public bool NoSharedMemory { get; init; }
@@ -93,10 +119,14 @@ internal sealed class CrashHarness
         Connection c = d.Connect();
         if (Attached)
         {
-            Run(c, $"ATTACH '{Other}' AS b");
-            Run(c, "PRAGMA b.cache_size=" + CacheSize);
-            Run(c, "PRAGMA b.journal_mode=" + Journal);
-            Run(c, "PRAGMA b.synchronous=" + (int)Sync);
+            for (int i = 1; i < Names.Length; i++)
+            {
+                string schema = Schemas[i];
+                Run(c, $"ATTACH '{Names[i]}' AS {schema}");
+                Run(c, $"PRAGMA {schema}.cache_size={CacheSize}");
+                Run(c, $"PRAGMA {schema}.journal_mode={(i == 1 ? OtherJournal ?? Journal : Journal)}");
+                Run(c, $"PRAGMA {schema}.synchronous={(int)Sync}");
+            }
         }
 
         if (Journal != JournalMode.Delete)
@@ -119,7 +149,7 @@ internal sealed class CrashHarness
     public static MemoryVfs Clone(IVfs from)
     {
         var to = new MemoryVfs();
-        foreach (string name in new[] { Main, Main + "-journal", Main + "-wal", Other, Other + "-journal", Other + "-wal" })
+        foreach (string name in new[] { Main, Main + "-journal", Main + "-wal", Other, Other + "-journal", Other + "-wal", Third, Third + "-journal", Third + "-wal" })
         {
             if (from.Access(name, AccessMode.Exists))
             {
@@ -237,7 +267,7 @@ internal sealed class CrashHarness
     public State Capture(IVfs vfs, int key = 1)
     {
         var files = new List<(string, byte[], HashSet<uint>)>();
-        foreach (string name in Attached ? new[] { Main, Other } : [Main])
+        foreach (string name in Names)
         {
             HashSet<uint> leaves = FreeLeaves(vfs, name, key);
             // in WAL mode the database file is behind the log, so only the rows are compared
@@ -255,13 +285,13 @@ internal sealed class CrashHarness
     {
         using Database d = Database.Open(Main, Options(vfs, key));
         using Connection c = d.Connect();
-        if (Attached)
+        for (int i = 1; i < Names.Length; i++)
         {
-            Run(c, $"ATTACH '{Other}' AS b");
+            Run(c, $"ATTACH '{Names[i]}' AS {Schemas[i]}");
         }
 
         var all = new StringBuilder();
-        foreach (string schema in Attached ? new[] { "main", "b" } : ["main"])
+        foreach (string schema in Schemas)
         {
             Assert.Equal("ok", Read(c, $"PRAGMA {schema}.integrity_check"));
             foreach (string table in Read(c, $"SELECT name FROM {schema}.sqlite_schema WHERE type='table' ORDER BY name").Split(';', StringSplitOptions.RemoveEmptyEntries))
@@ -337,6 +367,17 @@ internal sealed class CrashHarness
     public IEnumerable<CrashPolicy> Policies(ulong seed)
     {
         yield return CrashPolicy.KeepAll;
+        if (Sync == SynchronousMode.Off)
+        {
+            // without syncs only the death of the process is survived
+            yield break;
+        }
+
+        for (ulong i = 1; Full && i <= 6; i++)
+        {
+            yield return new CrashPolicy { Seed = seed + (i * 1000), Reorder = true, TearSectors = i % 2 == 0, TornFill = Journal == JournalMode.Wal ? TornFill.Keep : TornFill.Random, Survival = i < 4 ? 0.5 : 0.9 };
+        }
+
         yield return CrashPolicy.DropUnsynced;
         yield return new CrashPolicy { Seed = seed, Reorder = true };
         yield return new CrashPolicy { Seed = seed + 1, Reorder = false, TearSectors = true, TornFill = Journal == JournalMode.Wal ? TornFill.Keep : TornFill.Random };
@@ -352,7 +393,14 @@ internal sealed class CrashHarness
         using (Database d = Database.Open(Main, Options(fault)))
         using (Connection c = Connect(d))
         {
+            Live = fault;
             work(c);
+            var written = fault.Ops.Where(o => o.Kind == FaultOpKind.Write).Select(o => o.Path).ToHashSet();
+            foreach (string name in Spills)
+            {
+                Assert.True(written.Contains(name), name + " was not written before the end of the transaction: it did not spill");
+            }
+
             if (finish is not null)
             {
                 finish(c);
@@ -361,16 +409,28 @@ internal sealed class CrashHarness
             committed = fault.OpCount;
         }
 
-        State after = Capture(disk, keyAfter);
+        CheckAll(fault, before, Capture(disk, keyAfter), committed);
+    }
+
+    /// <summary>Every crash point of what ran on <paramref name="fault"/>; from call <paramref name="committed"/> on, a synced commit must have held.</summary>
+    public void CheckAll(FaultVfs fault, State before, State after, long committed, long from = 0, long to = long.MaxValue)
+    {
         long points = fault.OpCount;
-        for (long k = 0; k <= points; k++)
+        IReadOnlyList<FaultOp> ops = fault.Ops;
+        bool Plain(long i) => i >= 0 && i < ops.Count && ops[(int)i].Kind == FaultOpKind.Write && ops[(int)i].Size >= 512;
+        for (long k = from; k <= Math.Min(points, to); k++)
         {
+            if (!Full && k % Stride != 0 && k < points - 8 && Plain(k - 1) && Plain(k))
+            {
+                continue;
+            }
+
             ulong n = 0;
             foreach (CrashPolicy policy in Policies((ulong)k + 1))
             {
                 string what = $"crash after {k} of {points} calls ({(k > 0 && k <= fault.Ops.Count ? fault.Ops[(int)k - 1].ToString() : "none")}), policy {n++}";
                 State got = Check(fault.CrashImage(k, policy).ToMemoryVfs, before, after, what);
-                if (k >= committed && Sync == SynchronousMode.Full)
+                if (k >= committed && Sync >= SynchronousMode.Full)
                 {
                     Assert.True(got.Rows == after.Rows, what + ": an acknowledged commit is lost");
                 }
