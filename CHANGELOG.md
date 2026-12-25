@@ -8,7 +8,8 @@ This release fixes faults in 1.0.0 and 1.0.1 that can damage saved data. Please 
 
 ### Changed
 
-- **Cancelling a write inside a transaction now rolls back the whole transaction**, not only that statement. Code that caught the cancellation and went on with the same transaction must start it again: a later `COMMIT` fails with "cannot commit - no transaction is active". A cancelled `COMMIT` rolls back as well, also when it was only waiting for a lock; if it had already committed, it reports success. Cancelling a query changes nothing. `WriteAsync` already worked this way when the exception left its delegate.
+- **Cancelling a write inside a transaction now rolls back the whole transaction**, not only that statement. Code that caught the cancellation and went on with the same transaction must start it again: on a `Connection`, a later `COMMIT` fails with "cannot commit - no transaction is active". A cancelled `COMMIT` rolls back as well, also when it was only waiting for a lock; if it had already committed, it reports success. Cancelling a query changes nothing. `WriteAsync` already worked this way when the exception left its delegate.
+- **A `WriteAsync`/`Write` delegate or an ADO.NET transaction whose transaction was rolled back or ended can no longer run further statements**, which would each have been saved on their own: calls throw, `WriteAsync`/`Write` fail even if the delegate catches the exceptions, and the transaction has to be started again.
 
 ### Fixed
 

@@ -527,6 +527,7 @@ public sealed partial class Database : ISession
             tx = new WriteTransaction(c);
             TResult r = await body(tx).ConfigureAwait(false);
             tx.Finish();
+            tx.ThrowIfEnded(); // the delegate may have caught the failure that ended it
             await Runner.ScriptAsync(c, "COMMIT", ct).ConfigureAwait(false);
             return (true, r, null);
         }
@@ -597,6 +598,7 @@ public sealed partial class Database : ISession
                 {
                     TResult r = body(tx);
                     tx.Finish();
+                    tx.ThrowIfEnded();
                     Runner.Script(c, "COMMIT");
                     return r;
                 }

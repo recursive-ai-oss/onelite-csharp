@@ -1,6 +1,8 @@
 # The engine
 
 The engine layer: `Database`, `Connection`, `Statement`, the sync and async drivers, and the SQL surface (queries, writes, DDL, transactions).
+
+Transactions on a `Connection` are the caller's to manage, as in SQLite: when an error, a cancellation, `OR ROLLBACK` or `RAISE(ROLLBACK)` rolls one back, the connection is in autocommit mode (`Connection.AutoCommit`) and the next statement is saved on its own. (`WriteAsync` and the ADO.NET provider stop there instead.)
 This page began with the first, read-only slice; the sections below describe the engine as it now is, family by family. Results, result codes and message text
 follow the pinned SQLite release (`datatype3`, `lang_select`, `lang_expr`, `lang_corefunc`, `rescode`); plans and bytecode are
 OneLite's own.

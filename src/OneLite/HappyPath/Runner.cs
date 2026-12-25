@@ -145,11 +145,50 @@ internal static class Runner
     internal static T? ReadScalar<T>(Statement st)
         => (typeof(T) == typeof(string) || typeof(T) == typeof(byte[])) && st.IsNull(0) ? default : st.GetFieldValue<T>(0);
 
-    internal static async ValueTask ScriptAsync(Connection c, string sql, CancellationToken ct)
+    /// <summary>True if the text holds anything besides white space, semicolons and comments, that is, if there is another statement to run.</summary>
+    internal static bool HasStatement(string sql)
+    {
+        for (int i = 0; i < sql.Length; i++)
+        {
+            if (char.IsWhiteSpace(sql[i]) || sql[i] == ';')
+            {
+                continue;
+            }
+
+            if (sql.AsSpan(i).StartsWith("--"))
+            {
+                i = sql.IndexOf('\n', i);
+            }
+            else if (sql.AsSpan(i).StartsWith("/*"))
+            {
+                int end = sql.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = end < 0 ? -1 : end + 1;
+            }
+            else
+            {
+                return true;
+            }
+
+            if (i < 0)
+            {
+                break; // the comment runs to the end of the text
+            }
+        }
+
+        return false;
+    }
+
+    // beforeEach runs before every statement; a write transaction uses it to stop a script whose transaction has ended part way.
+    internal static async ValueTask ScriptAsync(Connection c, string sql, CancellationToken ct, Action? beforeEach = null)
     {
         string rest = sql;
         while (!string.IsNullOrWhiteSpace(rest))
         {
+            if (beforeEach is not null && HasStatement(rest))
+            {
+                beforeEach();
+            }
+
             await using Statement st = await c.PrepareAsync(rest, ct).ConfigureAwait(false);
             rest = st.Tail;
             while (await st.StepAsync(ct).ConfigureAwait(false))
@@ -158,11 +197,16 @@ internal static class Runner
         }
     }
 
-    internal static void Script(Connection c, string sql)
+    internal static void Script(Connection c, string sql, Action? beforeEach = null)
     {
         string rest = sql;
         while (!string.IsNullOrWhiteSpace(rest))
         {
+            if (beforeEach is not null && HasStatement(rest))
+            {
+                beforeEach();
+            }
+
             using Statement st = c.Prepare(rest);
             rest = st.Tail;
             while (st.Step())

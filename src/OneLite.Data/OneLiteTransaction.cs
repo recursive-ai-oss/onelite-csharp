@@ -3,12 +3,20 @@ using System.Data.Common;
 
 namespace RecursiveAI.OneLite.Data;
 
-/// <summary>A transaction on a <see cref="OneLiteConnection"/>. Disposing it without committing rolls it back.</summary>
+/// <summary>
+/// A transaction on a <see cref="OneLiteConnection"/>. Disposing it without committing rolls it back.
+/// <para>
+/// The database can end the transaction by itself (a cancelled write, an I/O error, <c>INSERT OR ROLLBACK</c>, <c>RAISE(ROLLBACK)</c>), and so can a
+/// <c>ROLLBACK</c> or <c>COMMIT</c> run as a command. After that, commands on the connection and <see cref="Commit"/> throw
+/// <see cref="InvalidOperationException"/> until the transaction is rolled back or disposed; <see cref="Rollback"/> only closes the object.
+/// </para>
+/// </summary>
 public sealed class OneLiteTransaction : DbTransaction
 {
     private readonly OneLiteConnection _connection;
     private readonly IsolationLevel _level;
     private bool _completed;
+    private bool _ended;
 
     internal OneLiteTransaction(OneLiteConnection connection, IsolationLevel level)
     {
@@ -21,6 +29,20 @@ public sealed class OneLiteTransaction : DbTransaction
 
     /// <inheritdoc />
     public override IsolationLevel IsolationLevel => _level == IsolationLevel.Unspecified ? IsolationLevel.Serializable : _level;
+
+    // True once the transaction is over without this object having committed it: the engine is back in autocommit mode (c3ref
+    // sqlite3_get_autocommit), or the object was rolled back. Remembered, and checked before every statement, so no later BEGIN can pass for it.
+    internal bool Ended => _ended || (!_completed && (_ended = _connection.Engine.AutoCommit));
+
+    internal static InvalidOperationException Over() => new("This OneLiteTransaction has completed; it is no longer usable.");
+
+    private void ThrowIfEnded()
+    {
+        if (Ended)
+        {
+            throw Over();
+        }
+    }
 
     internal void Begin(bool deferred)
     {
@@ -58,6 +80,7 @@ public sealed class OneLiteTransaction : DbTransaction
     public override void Commit()
     {
         CheckOpen();
+        ThrowIfEnded();
         try
         {
             Run(_connection.Engine, "COMMIT");
@@ -74,6 +97,7 @@ public sealed class OneLiteTransaction : DbTransaction
     public override async Task CommitAsync(CancellationToken cancellationToken = default)
     {
         CheckOpen();
+        ThrowIfEnded();
         try
         {
             await RunAsync(_connection.Engine, "COMMIT", cancellationToken).ConfigureAwait(false);
@@ -90,15 +114,19 @@ public sealed class OneLiteTransaction : DbTransaction
     public override void Rollback()
     {
         CheckOpen();
-        try
+        if (!Ended)
         {
-            Run(_connection.Engine, "ROLLBACK");
-        }
-        catch (OneLiteException e)
-        {
-            throw new OneLiteDataException(e);
+            try
+            {
+                Run(_connection.Engine, "ROLLBACK");
+            }
+            catch (OneLiteException e)
+            {
+                throw new OneLiteDataException(e);
+            }
         }
 
+        _ended = true;
         Complete();
     }
 
@@ -106,15 +134,19 @@ public sealed class OneLiteTransaction : DbTransaction
     public override async Task RollbackAsync(CancellationToken cancellationToken = default)
     {
         CheckOpen();
-        try
+        if (!Ended)
         {
-            await RunAsync(_connection.Engine, "ROLLBACK", cancellationToken).ConfigureAwait(false);
-        }
-        catch (OneLiteException e)
-        {
-            throw new OneLiteDataException(e);
+            try
+            {
+                await RunAsync(_connection.Engine, "ROLLBACK", cancellationToken).ConfigureAwait(false);
+            }
+            catch (OneLiteException e)
+            {
+                throw new OneLiteDataException(e);
+            }
         }
 
+        _ended = true;
         Complete();
     }
 
@@ -141,6 +173,7 @@ public sealed class OneLiteTransaction : DbTransaction
                 }
             }
 
+            _ended = true;
             Complete();
         }
 
@@ -164,6 +197,7 @@ public sealed class OneLiteTransaction : DbTransaction
                 }
             }
 
+            _ended = true;
             Complete();
         }
 

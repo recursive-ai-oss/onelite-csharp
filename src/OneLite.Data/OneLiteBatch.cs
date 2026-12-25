@@ -166,7 +166,7 @@ public sealed class OneLiteBatch : DbBatch
         var parts = new List<StatementSource>(_commands.Count);
         foreach (OneLiteBatchCommand bc in _commands)
         {
-            parts.Add(new CommandSource(c, bc.CommandText, bc.Parameters));
+            parts.Add(new CommandSource(c, Transaction, bc.CommandText, bc.Parameters));
         }
 
         return new ChainSource(parts);

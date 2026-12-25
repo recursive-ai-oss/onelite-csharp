@@ -3,11 +3,18 @@ namespace RecursiveAI.OneLite;
 /// <summary>
 /// The open write transaction a <see cref="Database.WriteAsync(Func{WriteTransaction, Task}, CancellationToken)"/> delegate works in. It has the same query methods as
 /// <see cref="Database"/>, and <b>each <c>{hole}</c> of an interpolated string is a bound parameter</b>. It is valid only inside the delegate.
+/// <para>
+/// The transaction can end before the delegate does: a cancelled write, an I/O error or a full disk, <c>INSERT OR ROLLBACK</c>, <c>RAISE(ROLLBACK)</c> in a
+/// trigger, or a <c>ROLLBACK</c> or <c>COMMIT</c> statement run inside it. From then on every call that runs SQL throws <see cref="OneLiteException"/> with
+/// <see cref="ResultCode.AbortRollback"/> and nothing more reaches the database, and <c>WriteAsync</c>/<c>Write</c> fail even if the delegate catches everything
+/// and returns normally. Start the transaction again to retry the work.
+/// </para>
 /// </summary>
 public sealed class WriteTransaction : ISession
 {
     private readonly Connection _conn;
     private bool _finished;
+    private bool _ended;
 
     internal WriteTransaction(Connection conn) => _conn = conn;
 
@@ -16,7 +23,19 @@ public sealed class WriteTransaction : ISession
     private Connection C()
     {
         ObjectDisposedException.ThrowIf(_finished, this);
+        ThrowIfEnded();
         return _conn;
+    }
+
+    // Autocommit mode means the BEGIN of this transaction is over (c3ref sqlite3_get_autocommit). Remembered, and checked before every statement, so that
+    // no later BEGIN can pass for it.
+    internal void ThrowIfEnded()
+    {
+        _ended |= _conn.AutoCommit;
+        if (_ended)
+        {
+            throw new OneLiteException(ResultCode.AbortRollback, "the transaction was rolled back or ended and nothing more can run in it; start it again");
+        }
     }
 
     /// <summary>Runs a query inside the transaction and maps every row. See <see cref="Database.QueryAsync{T}"/>.</summary>
@@ -62,11 +81,11 @@ public sealed class WriteTransaction : ISession
     /// <param name="sql">The statements.</param>
     /// <param name="ct">Observed while the script waits for I/O.</param>
     /// <returns>A task that completes when every statement has run.</returns>
-    public ValueTask ExecuteScriptAsync(string sql, CancellationToken ct = default) => Runner.ScriptAsync(C(), sql, ct);
+    public ValueTask ExecuteScriptAsync(string sql, CancellationToken ct = default) => Runner.ScriptAsync(C(), sql, ct, ThrowIfEnded);
 
     /// <summary>The blocking twin of <see cref="ExecuteScriptAsync"/>.</summary>
     /// <param name="sql">The statements, run as written.</param>
-    public void ExecuteScript(string sql) => Runner.Script(C(), sql);
+    public void ExecuteScript(string sql) => Runner.Script(C(), sql, ThrowIfEnded);
 
     /// <summary>A typed table view that runs inside this transaction.</summary>
     /// <typeparam name="T">A type marked <see cref="OneLiteRowAttribute"/>.</typeparam>

@@ -50,7 +50,9 @@ Over a local file on Linux or macOS, async does not make disk reads faster; it f
 
 `BeginTransaction()` runs `BEGIN DEFERRED`; `BeginTransaction(deferred: false)` runs `BEGIN IMMEDIATE`. One transaction per connection (a second throws
 "OneLiteConnection does not support nested transactions."). `CreateCommand` hands the command the connection's current transaction; a command created earlier
-must have `Transaction` set, or execution throws (as `Microsoft.Data.Sqlite` does). Disposing an uncommitted transaction rolls it back.
+must have `Transaction` set, or execution throws. Unlike `Microsoft.Data.Sqlite`, a command without one is accepted while the transaction is alive. Disposing an uncommitted transaction rolls it back.
+
+**A transaction that the database ended is not continued** (a cancelled write, an I/O error, `INSERT OR ROLLBACK`, `RAISE(ROLLBACK)`, or `ROLLBACK` or `COMMIT` run as a command). Until the transaction object is rolled back or disposed, running a command or batch throws `InvalidOperationException` ("This OneLiteTransaction has completed; it is no longer usable.", or, for a command without a transaction object, "Execute requires the command to have a transaction object ..."), so nothing is saved outside the transaction. `Commit` throws the same; `Rollback` and `Dispose` just close the object. This also stops the statements left in a command's text or in an open reader; closing a reader after the failure drops them silently. After a rollback this is what `Microsoft.Data.Sqlite` does, except that it runs the statements left in a command or reader, and after a `COMMIT` run as a command it lets later commands run on their own.
 
 ## Batches
 

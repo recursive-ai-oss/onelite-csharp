@@ -115,7 +115,7 @@ public sealed class OneLiteCommand : DbCommand
         return c;
     }
 
-    internal StatementSource Source(OneLiteConnection c) => new CommandSource(c, _text, _parameters);
+    internal StatementSource Source(OneLiteConnection c) => new CommandSource(c, _transaction, _text, _parameters);
 
     /// <inheritdoc />
     protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)

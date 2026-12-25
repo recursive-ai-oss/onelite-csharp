@@ -53,6 +53,8 @@ transaction rolls back and **the delegate runs again** after a jittered backoff 
 delegate must therefore have no side effects outside the database.** Rowids of new rows are not in commit order under `BEGIN CONCURRENT`. An exception from the delegate rolls back and propagates. Use the `WriteTransaction` it
 receives; calling the `Database` inside the delegate throws, because the database's lock is held by the transaction. The transaction object is invalid after the delegate returns.
 
+**A transaction that ended under the delegate is not continued.** A cancelled write, an I/O error or a full disk, `INSERT OR ROLLBACK`, `RAISE(ROLLBACK)` in a trigger, or a `ROLLBACK` or `COMMIT` run inside the delegate ends the transaction before the delegate does. From then on every call on the `WriteTransaction` that runs SQL throws `OneLiteException` (`SQLITE_ABORT_ROLLBACK`), also between the statements of an `ExecuteScript`, so nothing is saved on its own. `WriteAsync` and `Write` fail even if the delegate caught every exception and returned normally. The delegate is run again only if it failed with `SQLITE_BUSY`; otherwise start the transaction again yourself. What a `COMMIT` inside the delegate saved stays saved, although `WriteAsync` reports failure.
+
 ## Mapping
 
 Mark a class, record or struct with `[OneLiteRow]`; the build generates the mapper (no reflection, trimming and NativeAOT safe). Result columns match

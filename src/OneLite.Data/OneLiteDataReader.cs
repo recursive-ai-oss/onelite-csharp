@@ -141,6 +141,11 @@ public sealed class OneLiteDataReader : DbDataReader
             Abort();
             throw new OneLiteDataException(e);
         }
+        catch (InvalidOperationException) when (_source.TransactionEnded)
+        {
+            Abort();
+            throw;
+        }
     }
 
     internal async ValueTask StartAsync(CancellationToken ct)
@@ -203,6 +208,11 @@ public sealed class OneLiteDataReader : DbDataReader
             throw new OneLiteDataException(e);
         }
         catch (OperationCanceledException)
+        {
+            await AbortAsync().ConfigureAwait(false);
+            throw;
+        }
+        catch (InvalidOperationException) when (_source.TransactionEnded)
         {
             await AbortAsync().ConfigureAwait(false);
             throw;
@@ -623,7 +633,8 @@ public sealed class OneLiteDataReader : DbDataReader
             return;
         }
 
-        OneLiteDataException? error = null;
+        Exception? error = null;
+        bool ended = _source.TransactionEnded; // already over before closing: the rest is dropped quietly, its failure was reported
         try
         {
             if (_st is { } st)
@@ -633,7 +644,7 @@ public sealed class OneLiteDataReader : DbDataReader
                 Finish(st);
             }
 
-            if ((_behavior & CommandBehavior.SingleResult) == 0)
+            if (!ended && (_behavior & CommandBehavior.SingleResult) == 0)
             {
                 while (_source.Next() is { } next)
                 {
@@ -654,6 +665,10 @@ public sealed class OneLiteDataReader : DbDataReader
         {
             error = new OneLiteDataException(e);
         }
+        catch (InvalidOperationException e) when (_source.TransactionEnded)
+        {
+            error = e; // the command's own text ended the transaction and has statements left
+        }
 
         Seal();
         if (error is not null)
@@ -669,7 +684,8 @@ public sealed class OneLiteDataReader : DbDataReader
             return;
         }
 
-        OneLiteDataException? error = null;
+        Exception? error = null;
+        bool ended = _source.TransactionEnded; // already over before closing: the rest is dropped quietly, its failure was reported
         try
         {
             if (_st is { } st)
@@ -679,7 +695,7 @@ public sealed class OneLiteDataReader : DbDataReader
                 await FinishAsync(st).ConfigureAwait(false);
             }
 
-            if ((_behavior & CommandBehavior.SingleResult) == 0)
+            if (!ended && (_behavior & CommandBehavior.SingleResult) == 0)
             {
                 while (await _source.NextAsync(CancellationToken.None).ConfigureAwait(false) is { } next)
                 {
@@ -699,6 +715,10 @@ public sealed class OneLiteDataReader : DbDataReader
         catch (OneLiteException e)
         {
             error = new OneLiteDataException(e);
+        }
+        catch (InvalidOperationException e) when (_source.TransactionEnded)
+        {
+            error = e; // the command's own text ended the transaction and has statements left
         }
 
         Seal();
