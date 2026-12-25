@@ -4,17 +4,23 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+This release fixes faults in 1.0.0 and 1.0.1 that can damage saved data. Please update. How to check your files: [docs/known-issues.md](docs/known-issues.md).
+
+### Changed
+
+- **Cancelling a write inside a transaction now rolls back the whole transaction**, not only that statement. Code that caught the cancellation and went on with the same transaction must start it again: a later `COMMIT` fails with "cannot commit - no transaction is active". A cancelled `COMMIT` rolls back as well, also when it was only waiting for a lock; if it had already committed, it reports success. Cancelling a query changes nothing. `WriteAsync` already worked this way when the exception left its delegate.
+
 ### Fixed
 
-- **Saved data could be damaged by a transaction larger than the page cache**, in DELETE, TRUNCATE or PERSIST journal mode: changed pages could be written to the database file before the rollback journal that protects them was synced. A killed process, a power loss or a plain `ROLLBACK` could then leave rows from before the transaction broken or changed. Versions 1.0.0 and 1.0.1 are affected. Run `PRAGMA integrity_check` to check a database; it finds structural damage, but a page holding only old content may pass it, so compare important data too.
+- **Saved data could be damaged by a transaction larger than the page cache**, in DELETE, TRUNCATE or PERSIST journal mode: changed pages could be written to the database file before the rollback journal that protects them was synced. A killed process, a power loss or a plain `ROLLBACK` could then leave rows from before the transaction broken or changed. Versions 1.0.0 and 1.0.1 are affected.
 - At `synchronous=OFF`, a process killed after a large transaction had written to the database file more than once now recovers: the journal stays one segment, so every original in it is played back.
-- **`ROLLBACK TO` a savepoint after `PRAGMA incremental_vacuum`, or after a refused `COMMIT` in a full auto-vacuum database, could damage the file or lose rows**, in every journal mode and with no crash. Versions 1.0.0 and 1.0.1 are affected; `PRAGMA integrity_check` shows damaged structure.
+- **`ROLLBACK TO` a savepoint after `PRAGMA incremental_vacuum`, or after a refused `COMMIT` in a full auto-vacuum database, could damage the file or lose rows**, in every journal mode and with no crash. Versions 1.0.0 and 1.0.1 are affected.
 - **A `PERSIST` journal could keep the super-journal name of an unfinished commit across attached files** (for example a `COMMIT` refused with "database is locked"). Recovery of a later transaction then discarded its journal without playing it back, so a process killed in that transaction could leave the database damaged. Versions 1.0.0 and 1.0.1 are affected. A journal left that way is now cleared when it is next used.
 - **`PRAGMA integrity_check` answered `ok` for a database whose indexes did not match their tables** (1.0.0, 1.0.1). It now reports wrong entry counts, rows missing from an index, `NULL` in a `NOT NULL` column and numbers in a `TEXT` column, in the reference's words; `quick_check` leaves out the row-by-row index look-up, as the reference does. It takes longer than before on a database with indexes.
 - **A process killed during `COMMIT` after `PRAGMA incremental_vacuum` and later inserts in the same transaction could leave a damaged free list**, in the rollback journal modes (1.0.0, 1.0.1).
 - **`ROLLBACK TO` a savepoint could lose a table** when the file had grown and then shrunk by a page move since the savepoint (`INSERT`, `DROP TABLE` or `DROP INDEX`, `PRAGMA incremental_vacuum`), or after a refused `COMMIT` in full auto-vacuum (1.0.0, 1.0.1). A `ROLLBACK TO` or statement rollback that fails now rolls back the whole transaction.
 - A statement stopped while an old `PERSIST` journal was being looked at makes the next one look again, so a super-journal name left in it cannot survive.
-- **Cancelling an asynchronous write could keep half of it**: rows saved without their index entries, part of an `UPDATE` or `DELETE` committed, pages leaked or the free list damaged; a later statement with the same text could commit wrong rows (1.0.1; 1.0.0 has the same code). A write that is cancelled, abandoned, reset or disposed while it waits for storage now rolls back the whole transaction, a cancelled `COMMIT` included; once committed, it reports success. This is what `sqlite3_interrupt` documents for a write inside a transaction.
+- **Cancelling an asynchronous write could keep half of it**: rows saved without their index entries, part of an `UPDATE` or `DELETE` committed, pages leaked or the free list damaged; a later statement with the same text could commit wrong rows (1.0.0, 1.0.1). A write that is stopped while it waits for storage is now undone completely before the cancellation is reported, and nothing of it is used again.
 - Cancelling a `BEGIN CONCURRENT` commit while it replays no longer leaves the connection unable to `ROLLBACK` until it is reopened.
 - A `COMMIT` across attached files that is tried again after "database is locked" is atomic (it could commit one file and not the other after a crash).
 - An I/O error while journals are retired after such a commit no longer lets `ROLLBACK` undo one file of a transaction that had committed, and an error on the super-journal is reported as `OneLiteException`.
@@ -37,7 +43,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [1.0.1] - 2026-12-14
 
-Known issue: in the DELETE, TRUNCATE and PERSIST journal modes, data saved earlier can be damaged when a transaction larger than the page cache (about 2 MB by default) doesn't complete: because it is rolled back, the program is killed or crashes, or the power fails. The damage is lasting. `Database.Open` and the ADO.NET package use DELETE mode for new files. `Database.OpenAsync` uses WAL mode by default. What to do: [docs/known-issues.md](docs/known-issues.md).
+Known issue: this version can damage saved data, for example when an asynchronous write is cancelled or a transaction larger than the page cache does not complete. Fixed in 1.0.2. Details and how to check your files: [docs/known-issues.md](docs/known-issues.md).
 
 ### Fixed
 
@@ -49,7 +55,7 @@ Known issue: in the DELETE, TRUNCATE and PERSIST journal modes, data saved earli
 
 ## [1.0.0] - 2026-11-04
 
-Known issue: in the DELETE, TRUNCATE and PERSIST journal modes, data saved earlier can be damaged when a transaction larger than the page cache (about 2 MB by default) doesn't complete: because it is rolled back, the program is killed or crashes, or the power fails. The damage is lasting. `Database.Open` and the ADO.NET package use DELETE mode for new files. `Database.OpenAsync` uses WAL mode by default. What to do: [docs/known-issues.md](docs/known-issues.md).
+Known issue: this version can damage saved data, for example when an asynchronous write is cancelled or a transaction larger than the page cache does not complete. Fixed in 1.0.2. Details and how to check your files: [docs/known-issues.md](docs/known-issues.md).
 
 First stable release. The `RecursiveAI.OneLite.SQLitePCLRaw` adapter and the `RecursiveAI.OneLite.Cli` tool (`onelite`) are published for the first time. Known gaps (speed rows over the targets) are listed in the README and docs/benchmarks.md.
 

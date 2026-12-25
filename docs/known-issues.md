@@ -1,22 +1,27 @@
 # Known issues
 
-## A large transaction that does not complete can damage saved data
+## 1.0.0 and 1.0.1 can damage saved data (fixed in 1.0.2)
 
-**Known issue in OneLite 1.0.0 and 1.0.1:** in the DELETE, TRUNCATE and PERSIST journal modes, data saved earlier can be damaged when a transaction larger than the page cache (about 2 MB by default) doesn't complete: because it is rolled back, the program is killed or crashes, or the power fails. The damage is lasting. `Database.Open` and the ADO.NET package use DELETE mode for new files. `Database.OpenAsync` uses WAL mode by default.
+Update to 1.0.2. These faults in 1.0.0 and 1.0.1 can damage a database file, and the damage is lasting.
 
-What to do now: run `PRAGMA journal_mode=WAL` once for each database file. The file keeps the setting. In our tests, killing the process hundreds of times in WAL mode caused no damage and lost no commit. We haven't tested power loss.
+- **An asynchronous write cancelled through a `CancellationToken`**, in any journal mode. Outside a transaction, a half-finished write could be saved, for example a row without its index entry. Inside a transaction, it could be saved by a later `COMMIT`, or when the same statement ran again on the open database. Cancelled queries are not affected, and neither are EF Core and `Microsoft.Data.Sqlite` on the adapter package: they do not pass the token to a running statement.
+- **A large transaction that does not complete**, in the DELETE, TRUNCATE and PERSIST journal modes. Data saved earlier could be damaged when a transaction larger than the page cache (about 2 MB by default) was rolled back, the program was killed or crashed, or the power failed. `Database.Open` and the ADO.NET package use DELETE mode for new files; `Database.OpenAsync` uses WAL mode by default.
+- **`PRAGMA incremental_vacuum` in one transaction with other changes.** Rolling back to a savepoint could damage the file in any journal mode, and so could a crash during `COMMIT` in the DELETE, TRUNCATE and PERSIST modes. With `auto_vacuum=FULL`, `ROLLBACK TO` after a refused `COMMIT` could do the same.
+- **PERSIST journal mode with attached files.** After a `COMMIT` across several files had not finished (for example "database is locked"), a later transaction interrupted by a crash might not be undone.
 
-If you can't use WAL, set `PRAGMA cache_size` on every connection to more than the size of the database plus what a transaction adds.
+If one of these may have happened, check the file with 1.0.2 or with the `sqlite3` tool:
 
-Separately, don't run `PRAGMA incremental_vacuum` in the same transaction as other changes, with or without a savepoint. Rolling back to the savepoint can damage the file in any journal mode, and so can a crash during `COMMIT` in the DELETE, TRUNCATE and PERSIST modes. Run it on its own, outside a transaction.
+1. Run `PRAGMA integrity_check`. Any answer other than `ok` means the file is damaged. Do not use 1.0.0 or 1.0.1 for this: their own check can answer `ok` although index entries are missing.
+2. If missing index entries ("row N missing from index", "wrong # of entries in index") are the only problem, `REINDEX` repairs them.
+3. `ok` rules out structural damage, but not a changed value, so compare important data with a backup.
 
-In any journal mode, a write cancelled through a `CancellationToken` can damage data. Outside a transaction, a half-finished write can be saved, for example a row without its index entry. Inside a transaction, it can be saved if the transaction is committed, or if the same write is run again on the open database. Don't pass a token to statements that write; inside `WriteAsync`, check it between statements. Don't pass the token to `WriteAsync` itself either: in WAL mode it can report a cancellation although the changes were saved, so running it again would apply them twice. If a write inside a transaction was cancelled, roll the transaction back, then close the database and open it again before writing.
+Updating does not repair a file that is already damaged. A `-journal` file left behind when 1.0.0 or 1.0.1 was killed may lack pages it needs, and then 1.0.2 cannot restore them either.
 
-In any journal mode, rolling back to a savepoint can leave rows or index entries behind. It happens when an earlier statement inside that savepoint failed, or an inner savepoint was rolled back, and the program then went on writing. In that case don't use `ROLLBACK TO` (`RollbackToSavepoint` in EF Core, `Rollback(name)` in ADO.NET); roll back the whole transaction instead. `integrity_check` can still answer `ok`, because a leftover row is not structural damage.
+If you cannot update yet:
 
-If one of these may have happened, run `PRAGMA integrity_check` with the `sqlite3` tool: in 1.0.0 and 1.0.1, OneLite's own check can answer `ok` although index entries are missing. Any answer other than `ok` means the file is damaged. If missing index entries are the only problem, `REINDEX` repairs them. `ok` rules out structural damage, but not a changed value, so compare important data with a backup. Neither setting repairs a file that is already damaged.
-
-Version 1.0.2 will fix this.
+- Do not pass a token to statements that write; inside `WriteAsync`, check it between statements.
+- Run `PRAGMA journal_mode=WAL` once for each database file (the file keeps the setting). If you cannot use WAL, set `PRAGMA cache_size` on every connection to more than the size of the database plus what a transaction adds.
+- Run `PRAGMA incremental_vacuum` on its own, outside a transaction.
 
 ## Slower benchmark rows
 

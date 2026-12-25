@@ -8,8 +8,8 @@ the test project checks each such behaviour against `Microsoft.Data.Sqlite` on t
 
 Every `...Async` method awaits the storage layer: `OpenAsync`, `ExecuteReaderAsync`, `ReadAsync`, `NextResultAsync`, `ExecuteNonQueryAsync`,
 `ExecuteScalarAsync`, `CommitAsync`, `RollbackAsync`, `CloseAsync`, `DisposeAsync`. When a page is not cached the call returns an incomplete task and
-resumes when the backend completes the read; when everything is cached it completes synchronously without an async state machine. A token cancels a query that
-is waiting for I/O (`OperationCanceledException`; the connection stays usable). Cancellation is observed at I/O waits only: a fully cached query does not wait.
+resumes when the backend completes the read; when everything is cached it completes synchronously without an async state machine. A token cancels a statement that
+is waiting for I/O (`OperationCanceledException`; the connection stays usable). **Cancelling a write inside a transaction rolls back the whole transaction.** Cancellation is observed at I/O waits only: a fully cached query does not wait.
 `ReadAsync` over a cached database allocates nothing; reading numbers allocates nothing per row; `GetString` allocates the string; `GetUtf8Span` and `GetBlobSpan`
 return spans into the page cache that stay valid until the next `Read`.
 

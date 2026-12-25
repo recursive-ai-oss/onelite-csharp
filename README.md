@@ -16,21 +16,7 @@ SQLCipher-compatible encryption, real async and a vector table.
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)](#install)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-> **Known issue in OneLite 1.0.0 and 1.0.1:** in the DELETE, TRUNCATE and PERSIST journal modes, data saved earlier can be damaged when a transaction larger than the page cache (about 2 MB by default) doesn't complete: because it is rolled back, the program is killed or crashes, or the power fails. The damage is lasting. `Database.Open` and the ADO.NET package use DELETE mode for new files. `Database.OpenAsync` uses WAL mode by default.
->
-> What to do now: run `PRAGMA journal_mode=WAL` once for each database file. The file keeps the setting. In our tests, killing the process hundreds of times in WAL mode caused no damage and lost no commit. We haven't tested power loss.
->
-> If you can't use WAL, set `PRAGMA cache_size` on every connection to more than the size of the database plus what a transaction adds.
->
-> Separately, don't run `PRAGMA incremental_vacuum` in the same transaction as other changes, with or without a savepoint. Rolling back to the savepoint can damage the file in any journal mode, and so can a crash during `COMMIT` in the DELETE, TRUNCATE and PERSIST modes. Run it on its own, outside a transaction.
->
-> In any journal mode, a write cancelled through a `CancellationToken` can damage data. Outside a transaction, a half-finished write can be saved, for example a row without its index entry. Inside a transaction, it can be saved if the transaction is committed, or if the same write is run again on the open database. Don't pass a token to statements that write; inside `WriteAsync`, check it between statements. Don't pass the token to `WriteAsync` itself either: in WAL mode it can report a cancellation although the changes were saved, so running it again would apply them twice. If a write inside a transaction was cancelled, roll the transaction back, then close the database and open it again before writing.
->
-> In any journal mode, rolling back to a savepoint can leave rows or index entries behind. It happens when an earlier statement inside that savepoint failed, or an inner savepoint was rolled back, and the program then went on writing. In that case don't use `ROLLBACK TO` (`RollbackToSavepoint` in EF Core, `Rollback(name)` in ADO.NET); roll back the whole transaction instead. `integrity_check` can still answer `ok`, because a leftover row is not structural damage.
->
-> If one of these may have happened, run `PRAGMA integrity_check` with the `sqlite3` tool: in 1.0.0 and 1.0.1, OneLite's own check can answer `ok` although index entries are missing. Any answer other than `ok` means the file is damaged. If missing index entries are the only problem, `REINDEX` repairs them. `ok` rules out structural damage, but not a changed value, so compare important data with a backup. Neither setting repairs a file that is already damaged.
->
-> Version 1.0.2 will fix this.
+> **Using 1.0.0 or 1.0.1? Update to 1.0.2.** The older versions can damage saved data: when an asynchronous write is cancelled, when a transaction larger than the page cache (about 2 MB by default) does not complete, and in a few rarer cases. Updating does not repair a file that is already damaged: [what is affected, and how to check your files](docs/known-issues.md).
 
 ```csharp
 using RecursiveAI.OneLite;
