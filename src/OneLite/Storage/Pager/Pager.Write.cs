@@ -126,8 +126,33 @@ public sealed partial class Pager
         return PagerStatus.Ok;
     }
 
+    // A page gets no journal record only if it was a free-list leaf when the transaction began: its content meant nothing then. A leaf of now need
+    // not be one. Only a vacuum turns a trunk into a leaf without writing it, so it saves every trunk before it rebuilds the list.
+    private void SkipRecord(uint pageNumber)
+    {
+#if CHECKED
+        if (_wal == null && _seenTrunks.Contains(pageNumber) && !_jBits.Get(pageNumber))
+        {
+            throw new InvalidOperationException($"page {pageNumber} was a free-list trunk and has no journal record, but is being treated as a leaf");
+        }
+#endif
+        _jBits.Set(pageNumber);
+    }
+
+    // implemented in Checked builds only, where SkipRecord looks at what it noted
+    partial void NoteTrunk(uint pageNumber);
+
+#if CHECKED
+    private readonly HashSet<uint> _seenTrunks = [];
+
+    partial void NoteTrunk(uint pageNumber) => _seenTrunks.Add(pageNumber);
+#endif
+
     private void ResetWriteState()
     {
+#if CHECKED
+        _seenTrunks.Clear();
+#endif
         _hdrSnapOk = false;
         _rcActive = false;
         _jBits.Clear();

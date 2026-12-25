@@ -157,6 +157,16 @@ public sealed partial class Pager
                             return s;
                         }
 
+                        // The rebuilt list may make this trunk a leaf, which is later reused without a record (see SkipRecord).
+                        NoteTrunk(_avTrunk);
+                        PagerStatus kept = EnsureJournaled(t!);
+                        if (kept != PagerStatus.Ok)
+                        {
+                            t!.Pins--;
+                            return kept;
+                        }
+
+                        SaveForSavepoint(t!);
                         uint leaves = Be32(t!.Data.AsSpan(4));
                         if (leaves > (uint)MaxTrunkLeaves || _avVisited + 1 + leaves > _avCount)
                         {
@@ -226,7 +236,7 @@ public sealed partial class Pager
                         // like a leaf taken for reuse: its content means nothing, so it has no record
                         if (_avLast <= _origSize)
                         {
-                            _jBits.Set(_avLast);
+                            SkipRecord(_avLast);
                         }
 
                         _avLast--;
@@ -335,7 +345,7 @@ public sealed partial class Pager
                     bool trunk = _avTrunks!.Contains(_avTo);
                     if (!trunk && _avTo <= _origSize)
                     {
-                        _jBits.Set(_avTo);
+                        SkipRecord(_avTo);
                     }
 
                     PagerStatus s = GetCore(_avTo, trunk ? GetOptions.None : GetOptions.NoContent, out PageFrame? f);
@@ -428,7 +438,7 @@ public sealed partial class Pager
                     bool wasTrunk = _avTrunks!.Contains(tp);
                     if (!wasTrunk && tp <= _origSize)
                     {
-                        _jBits.Set(tp);
+                        SkipRecord(tp);
                     }
 
                     PagerStatus s = GetCore(tp, wasTrunk ? GetOptions.None : GetOptions.NoContent, out PageFrame? f);

@@ -198,6 +198,7 @@ public sealed partial class Pager
                     }
 
                     _alTrunk = t;
+                    NoteTrunk(_alPage);
                     uint leaves = Be32(t!.Data.AsSpan(4));
                     if (_alPage < 2 || leaves > (uint)MaxTrunkLeaves)
                     {
@@ -268,7 +269,7 @@ public sealed partial class Pager
                     // A leaf from the freelist: no content is read for it; and if it was a leaf when the transaction began, nothing is journaled.
                     if (_alPage <= _origSize && !_jBits.Get(_alPage))
                     {
-                        _jBits.Set(_alPage);
+                        SkipRecord(_alPage);
                     }
 
                     PagerStatus s = GetCore(_alPage, GetOptions.NoContent, out PageFrame? f);
@@ -383,6 +384,7 @@ public sealed partial class Pager
                     }
 
                     _alTrunk = t;
+                    NoteTrunk(_alPage);
                     uint leaves = Be32(t!.Data.AsSpan(4));
                     if (leaves > (uint)MaxTrunkLeaves)
                     {
