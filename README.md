@@ -22,6 +22,8 @@ SQLCipher-compatible encryption, real async and a vector table.
 >
 > If you can't use WAL, set `PRAGMA cache_size` on every connection to more than the size of the database plus what a transaction adds.
 >
+> Separately, in any journal mode, don't run `PRAGMA incremental_vacuum` inside a savepoint that may be rolled back: this can damage the file.
+>
 > If a large transaction didn't complete in one of these three modes, run `PRAGMA integrity_check`. Any answer other than `ok` means the file is damaged. `ok` rules out structural damage, but not a changed value, so compare important data with a backup. Neither setting repairs a file that is already damaged.
 >
 > Version 1.0.2 will fix this.
