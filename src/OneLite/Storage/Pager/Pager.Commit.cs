@@ -314,6 +314,11 @@ public sealed partial class Pager
                         }
                     }
 
+                    for (int i = 0; i < n; i++)
+                    {
+                        AssertMayOverwrite(_dirty[_wIdx + i].PageNumber);
+                    }
+
                     _dbModified = true;
                     if (!Io(ResumeState.CommitWriteDb, new IoRequest { Kind = IoKind.WriteRun, File = _dbFile, Offset = (long)(_dirty[_wIdx].PageNumber - 1) * _pageSize, Run = _runBuffer, RunCount = n }))
                     {
@@ -333,6 +338,8 @@ public sealed partial class Pager
                 case 2:
                     if (_fileBytes > (long)_dbSize * _pageSize)
                     {
+                        AssertMayTruncate(_dbSize);
+                        _dbModified = true;
                         if (!Io(ResumeState.CommitTruncateDb, new IoRequest { Kind = IoKind.Truncate, File = _dbFile, Offset = (long)_dbSize * _pageSize }))
                         {
                             return PagerStatus.Pending;

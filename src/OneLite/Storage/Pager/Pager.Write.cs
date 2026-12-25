@@ -30,6 +30,16 @@ public sealed partial class Pager
     private bool _jTrailerDone;
     private long _jStaleEnd;
     private readonly PageBitmap _jBits = new();
+
+    // Pages whose journal record is not durable yet, in the order the records were appended. This is kept by page number and not on the cached
+    // frame: a frame is dropped and read again while its page's record still waits for a sync.
+    private readonly PageBitmap _jPending = new();
+    private readonly List<uint> _jPendingPages = [];
+    private int _jSyncCount;
+
+    // True once this transaction's journal has a durable header: from then on it is found and played back after a crash.
+    private bool _jDurable;
+    private bool _jHasRecords;
     private readonly List<(uint Page, byte[] Data)> _jMem = [];
     private readonly byte[] _h12 = new byte[12];
 
@@ -132,6 +142,10 @@ public sealed partial class Pager
         _jUnsynced = false;
         _jDirSynced = false;
         _jTrailerDone = false;
+        _jPending.Clear();
+        _jPendingPages.Clear();
+        _jDurable = false;
+        _jHasRecords = false;
         _dbModified = false;
         _dirty.Clear();
         foreach (PageFrame f in _frames)
@@ -331,7 +345,9 @@ public sealed partial class Pager
                     _jbufLen += RecordSize;
                     _jSegCount++;
                     _jUnsynced = true;
-                    frame.NeedSync = true;
+                    _jHasRecords = true;
+                    _jPending.Set(frame.PageNumber);
+                    _jPendingPages.Add(frame.PageNumber);
                     _jBits.Set(frame.PageNumber);
                     _ajStep = 0;
                     return PagerStatus.Ok;
@@ -474,6 +490,8 @@ public sealed partial class Pager
                         return f;
                     }
 
+                    // the records this sync covers: those written by now
+                    _jSyncCount = _jPendingPages.Count;
                     if (_jTrailerDone && _journalMode == JournalMode.Persist && _jStaleEnd > _jWriteOffset)
                     {
                         // atomiccommit §5: a reader finds the super-journal's name at the very end of the journal, so a reused (PERSIST) journal is cut
@@ -618,13 +636,19 @@ public sealed partial class Pager
                     break;
                 default:
                     _sjStep = 0;
-                    _jUnsynced = false;
-                    foreach (PageFrame d in _dirty)
+                    for (int i = 0; i < _jSyncCount; i++)
                     {
-                        d.NeedSync = false;
+                        _jPending.Unset(_jPendingPages[i]);
                     }
 
-                    _jNeedNewSegment = true;
+                    _jPendingPages.RemoveRange(0, _jSyncCount);
+                    _jSyncCount = 0;
+                    _jUnsynced = _jPendingPages.Count != 0;
+                    _jDurable = true;
+
+                    // At synchronous=OFF the header counts "to the end of the file", so the records must stay in one segment: playback reads a
+                    // later header as a record, fails its checksum and stops there.
+                    _jNeedNewSegment = !_jUnsynced && _sync != SynchronousMode.Off;
                     return PagerStatus.Ok;
             }
         }
@@ -1029,6 +1053,21 @@ internal sealed class PageBitmap
 
         int w = (int)(page >> 6);
         return w < _bits.Length && (_bits[w] & (1UL << (int)(page & 63))) != 0;
+    }
+
+    public void Unset(uint page)
+    {
+        if (page >= DenseLimit)
+        {
+            _sparse?.Remove(page);
+            return;
+        }
+
+        int w = (int)(page >> 6);
+        if (w < _bits.Length)
+        {
+            _bits[w] &= ~(1UL << (int)(page & 63));
+        }
     }
 
     public void Set(uint page)
