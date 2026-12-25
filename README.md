@@ -16,7 +16,7 @@ SQLCipher-compatible encryption, real async and a vector table.
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)](#install)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-> **Using 1.0.0 or 1.0.1? Update to 1.0.2.** The older versions can damage saved data: when an asynchronous write is cancelled, when a transaction larger than the page cache (about 2 MB by default) does not complete, and in a few rarer cases. Updating does not repair a file that is already damaged: [what is affected, and how to check your files](docs/known-issues.md).
+> **Using 1.0.0 or 1.0.1? Update to 1.0.2.** The older versions can damage saved data: when an asynchronous write is cancelled, when a transaction larger than the page cache (about 2 MB by default) does not complete, when `ROLLBACK TO` a savepoint follows a failed statement, and in a few rarer cases. Updating does not repair a file that is already damaged: [what is affected, and how to check your files](docs/known-issues.md).
 
 ```csharp
 using RecursiveAI.OneLite;
