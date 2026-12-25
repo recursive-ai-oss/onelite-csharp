@@ -5,6 +5,7 @@
 Update to 1.0.2. These faults in 1.0.0 and 1.0.1 can damage a database file, and the damage is lasting.
 
 - **An asynchronous write cancelled through a `CancellationToken`**, in any journal mode. Outside a transaction, a half-finished write could be saved, for example a row without its index entry. Inside a transaction, it could be saved by a later `COMMIT`, or when the same statement ran again on the open database. Cancelled queries are not affected, and neither are EF Core and `Microsoft.Data.Sqlite` on the adapter package: they do not pass the token to a running statement.
+- **A token given to `WriteAsync` itself**, in WAL mode. This does not damage the file, but the call could report a cancellation although the changes were saved, so running it again would apply them twice.
 - **A large transaction that does not complete**, in the DELETE, TRUNCATE and PERSIST journal modes. Data saved earlier could be damaged when a transaction larger than the page cache (about 2 MB by default) was rolled back, the program was killed or crashed, or the power failed. `Database.Open` and the ADO.NET package use DELETE mode for new files; `Database.OpenAsync` uses WAL mode by default.
 - **`PRAGMA incremental_vacuum` in one transaction with other changes.** Rolling back to a savepoint could damage the file in any journal mode, and so could a crash during `COMMIT` in the DELETE, TRUNCATE and PERSIST modes. With `auto_vacuum=FULL`, `ROLLBACK TO` after a refused `COMMIT` could do the same.
 - **PERSIST journal mode with attached files.** After a `COMMIT` across several files had not finished (for example "database is locked"), a later transaction interrupted by a crash might not be undone.
@@ -19,7 +20,7 @@ Updating does not repair a file that is already damaged. A `-journal` file left 
 
 If you cannot update yet:
 
-- Do not pass a token to statements that write; inside `WriteAsync`, check it between statements.
+- Do not pass a token to statements that write, nor to `WriteAsync` itself; inside `WriteAsync`, check it between statements.
 - Run `PRAGMA journal_mode=WAL` once for each database file (the file keeps the setting). If you cannot use WAL, set `PRAGMA cache_size` on every connection to more than the size of the database plus what a transaction adds.
 - Run `PRAGMA incremental_vacuum` on its own, outside a transaction.
 
