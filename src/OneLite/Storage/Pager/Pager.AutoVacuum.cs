@@ -252,6 +252,12 @@ public sealed partial class Pager
                     }
 
                     PagerStatus j = EnsureJournaled(f!);
+                    if (j == PagerStatus.Ok)
+                    {
+                        // an open savepoint must be able to bring the page back, too
+                        SaveForSavepoint(f!);
+                    }
+
                     f!.Pins--;
                     if (j != PagerStatus.Ok)
                     {
@@ -316,6 +322,8 @@ public sealed partial class Pager
                     {
                         return s;
                     }
+
+                    SaveForSavepoint(_avFromFrame!);
 
                     _avStep = 7;
                     break;
@@ -678,6 +686,8 @@ public sealed partial class Pager
                 _cache.Remove(f.PageNumber);
                 if (f.Dirty)
                 {
+                    // a rollback to a savepoint grows the database again, and this change exists nowhere else
+                    SaveForSavepoint(f);
                     _dirty.Remove(f);
                     f.Dirty = false;
                 }
