@@ -32,11 +32,14 @@ internal sealed class CrashHarness
 
     public bool Attached { get; init; }
 
+    /// <summary>Every connection goes through a storage layer without shared memory.</summary>
+    public bool NoSharedMemory { get; init; }
+
     public static byte[] Key(int n) => SHA256.HashData(Encoding.ASCII.GetBytes("key " + n));
 
     public DatabaseOptions Options(IVfs vfs, int key = 1) => new()
     {
-        Vfs = vfs,
+        Vfs = NoSharedMemory ? new NoSharedMemoryVfs(vfs) : vfs,
         PageSize = PageSize,
         CacheSize = CacheSize,
         Synchronous = Sync,
