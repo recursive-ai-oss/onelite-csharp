@@ -74,6 +74,7 @@ internal sealed class PragmaCursor : ModuleCursor
         }
 
         Connection conn = _conn!;
+        using Compiler.ThreadOwner owner = Compiler.KeepOwner();
         var comp = new Compiler(conn.Catalog ?? new Catalog(), string.Empty, conn.Catalog is null ? TextEncoding.Utf8 : conn.Context?.Encoding ?? TextEncoding.Utf8)
         {
             DatabaseFile = conn.Pager.FullPath,

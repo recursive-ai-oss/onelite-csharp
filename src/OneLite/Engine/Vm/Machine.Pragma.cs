@@ -192,6 +192,13 @@ internal sealed partial class Machine
             name = "temp." + name;
         }
 
+        if (name is "shrink_memory" or "temp.shrink_memory")
+        {
+            _conn.ShrinkMemory();
+            _pc++;
+            return RunResult.Done;
+        }
+
         Pager pg = _conn.PagerOf(pc.Db);
 
         if (BoolDefaults.TryGetValue(name, out int bdef))

@@ -215,7 +215,14 @@ public sealed partial class Pager : IDisposable, IAsyncDisposable
 
     /// <summary>Changes <c>cache_size</c> (pages if positive, KiB if negative).</summary>
     /// <param name="size">The size.</param>
-    public void SetCacheSize(int size) => _cacheLimitSetting = size;
+    public void SetCacheSize(int size)
+    {
+        _cacheLimitSetting = size;
+        if (!_disposed && Idle && _frames.Count > CacheLimitPages)
+        {
+            DropFrames(CacheLimitPages, CacheLimitPages);
+        }
+    }
 
     /// <summary>
     /// Sets the page size and reserved bytes of a database that has no pages yet. After the first page exists the size is fixed
@@ -287,6 +294,7 @@ public sealed partial class Pager : IDisposable, IAsyncDisposable
         _jfile = null;
         _dbFile = null;
         DisposeCipher();
+        ReleaseAll();
     }
 
     /// <summary>
@@ -340,6 +348,7 @@ public sealed partial class Pager : IDisposable, IAsyncDisposable
         _jfile = null;
         _dbFile = null;
         DisposeCipher();
+        ReleaseAll();
     }
 
     // ---- request plumbing ------------------------------------------------------------------------------------------------------

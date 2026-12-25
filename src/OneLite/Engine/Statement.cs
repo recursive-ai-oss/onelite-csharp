@@ -186,7 +186,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             {
                 if (_prog.PlanCounterCount > 0)
                 {
-                    p.Fill(_machine.PlanCounts);
+                    p.Fill(_machine?.PlanCounts ?? _finalCounts!);
                 }
 
                 return p;
@@ -599,7 +599,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             await _machine.FinishWriteAsync().ConfigureAwait(false);
         }
 
-        bool keep = _planMode == PlanMode.Off && _conn.CanKeep(_prog);
+        bool keep = Keep();
         await _conn.WithAsyncAbort(keep ? _machine.Park : _machine.Close).ConfigureAwait(false);
         _disposed = true;
         _conn.Forget(this);
@@ -607,6 +607,8 @@ public sealed class Statement : IDisposable, IAsyncDisposable
         {
             Retire();
         }
+
+        LetGo();
     }
 
     /// <summary>Finalizes the statement.</summary>
@@ -624,7 +626,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             _machine.FinishWriteSync();
         }
 
-        bool keep = _planMode == PlanMode.Off && _conn.CanKeep(_prog);
+        bool keep = Keep();
         if (keep)
         {
             _machine.Park();
@@ -640,6 +642,36 @@ public sealed class Statement : IDisposable, IAsyncDisposable
         {
             Retire();
         }
+
+        LetGo();
+    }
+
+    // A program is kept for the next prepare of its text only while its buffers are small (Pager.KeptBytes): one that has handled large values
+    // is compiled again rather than have the connection hold them.
+    private bool Keep() => _planMode == PlanMode.Off && _conn.CanKeep(_prog) && !_machine.HoldsMoreThan(_conn.Pager.KeptBytes - BufferBytes(_convert));
+
+    private static long BufferBytes(byte[]?[] buffers)
+    {
+        long n = 0;
+        foreach (byte[]? b in buffers)
+        {
+            n += b?.Length ?? 0;
+        }
+
+        return n;
+    }
+
+    private long[]? _finalCounts;
+
+    // A finalized statement the caller still holds keeps no registers, bound values or buffers alive.
+    private void LetGo()
+    {
+        _finalCounts = _machine.PlanCounts;
+        _machine = null!;
+        _vars = [];
+        _varBytes = [];
+        _convert = [];
+        _shell = null;
     }
 
     // Leaves the program and the buffers that run it with the connection for the next statement of the same text (Connection.TakeProgram).
@@ -651,6 +683,9 @@ public sealed class Statement : IDisposable, IAsyncDisposable
         r.Machine = _machine;
         r.Vars = _vars;
         r.VarBytes = _varBytes;
+        // Bound values are the caller's data: the next statement starts without them anyway.
+        Array.Clear(_vars);
+        Array.Clear(_varBytes);
         r.Convert = _convert;
         _shell = null;
         _conn.KeepProgram(_sql, r);
@@ -662,6 +697,8 @@ public sealed class Statement : IDisposable, IAsyncDisposable
 
     private ref Mem Col(int i)
     {
+        // A finalized statement's registers belong to the connection's next statement of the same text, or are gone.
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if ((uint)i >= (uint)_prog.ResultCount)
         {
             throw new ArgumentOutOfRangeException(nameof(i), "column index out of range");
@@ -740,7 +777,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
     // ------------------------------------------------------------------ parameters
 
     /// <summary>Number of parameters (the largest index in the statement).</summary>
-    public int ParameterCount => _vars.Length;
+    public int ParameterCount => _prog.ParameterNames.Length;
 
     /// <summary>The name of parameter <paramref name="index"/> including its prefix (":name"), or null for "?".</summary>
     /// <param name="index">1-based parameter index.</param>
@@ -765,6 +802,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
 
     private void CheckBind(int index)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (index < 1 || index > _vars.Length)
         {
             throw new OneLiteException(25, "column index out of range");

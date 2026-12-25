@@ -454,7 +454,15 @@ public sealed partial class OneLiteSqlite3Provider
         return f;
     }
 
-    private static void Leave() => t_depth--;
+    // The frame is kept for the thread's next call, without the values and error of this one.
+    private static void Leave()
+    {
+        CallFrame f = t_frames![--t_depth];
+        Array.Clear(f.Args, 0, f.ArgCount);
+        f.ArgCount = 0;
+        f.Result = default;
+        f.Error = null;
+    }
 
     private static CallFrame ContextFrame(IntPtr ctx) => t_frames![checked((int)ctx) - 1];
 

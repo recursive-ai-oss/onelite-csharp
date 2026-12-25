@@ -18,7 +18,7 @@ internal sealed partial class Compiler
         "short_column_names", "trusted_schema", "writable_schema", "cache_size", "cache_spill", "temp_store", "analysis_limit", "mmap_size", "threads",
         "soft_heap_limit", "hard_heap_limit", "journal_size_limit", "locking_mode", "secure_delete", "case_sensitive_like", "journal_mode", "synchronous",
         "foreign_keys", "busy_timeout", "page_size", "wal_autocheckpoint", "wal_checkpoint", "auto_vacuum", "encoding", "collation_list", "compile_options",
-        "database_list", "pragma_list", "module_list",
+        "database_list", "pragma_list", "module_list", "shrink_memory",
     };
 
     private int _lazyTx;
@@ -195,6 +195,7 @@ internal sealed partial class Compiler
         }
 
         m["case_sensitive_like"] = ("case_sensitive_like", false, false);
+        m["shrink_memory"] = ("shrink_memory", false, false);
         foreach (string n in new[] { "cipher_page_size", "kdf_iter", "cipher_hmac_algorithm", "cipher_kdf_algorithm", "cipher_plaintext_header_size", "cipher_compatibility",
             "cipher_default_page_size", "cipher_default_kdf_iter", "cipher_default_hmac_algorithm", "cipher_default_kdf_algorithm", "cipher_default_plaintext_header_size",
             "cipher_default_compatibility", "cipher_use_hmac", "cipher_default_use_hmac", "cipher_memory_security" })

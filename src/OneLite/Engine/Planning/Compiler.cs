@@ -32,6 +32,17 @@ internal sealed partial class Compiler
     [ThreadStatic]
     private static Connection? t_owner;
 
+    /// <summary>
+    /// Remembers the thread's current compile owner and puts it back on dispose. Every place that compiles holds one, so no thread keeps a
+    /// connection alive after a compile, and a compile inside another (a function or table that prepares SQL) leaves the outer one's owner.
+    /// </summary>
+    internal static ThreadOwner KeepOwner() => new(t_owner);
+
+    internal readonly struct ThreadOwner(Connection? previous) : IDisposable
+    {
+        public void Dispose() => t_owner = previous;
+    }
+
     internal Compiler(Catalog cat, string sql, TextEncoding enc)
     {
         t_owner = cat.Owner;

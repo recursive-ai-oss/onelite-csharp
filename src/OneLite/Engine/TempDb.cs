@@ -11,6 +11,7 @@ namespace RecursiveAI.OneLite;
 internal sealed class TempDb : IDisposable
 {
     private readonly StorageEngine _engine;
+    private readonly MemoryVfs _vfs;
     private BtContext? _ctx;
 
     internal TempDb(TextEncoding encoding)
@@ -23,7 +24,8 @@ internal sealed class TempDb : IDisposable
             Synchronous = SynchronousMode.Off,
             CacheSize = -8000,
         };
-        _engine = StorageEngine.Open(new MemoryVfs(), "temp", po);
+        _vfs = new MemoryVfs();
+        _engine = StorageEngine.Open(_vfs, "temp", po);
         Reopen();
     }
 
@@ -63,7 +65,11 @@ internal sealed class TempDb : IDisposable
         Reopen();
     }
 
-    public void Dispose() => _engine.Dispose();
+    public void Dispose()
+    {
+        _engine.Dispose();
+        _vfs.Clear();
+    }
 }
 
 // Runs the pager's requests inline: the temp database lives in memory, so there is nothing to wait for.

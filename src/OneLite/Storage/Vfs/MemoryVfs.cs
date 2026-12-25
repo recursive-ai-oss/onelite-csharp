@@ -29,6 +29,18 @@ public sealed class MemoryVfs : VfsBase
     /// </summary>
     internal bool IsEphemeral { get; init; }
 
+    /// <summary>One connection owns this storage, so its files go when the connection closes.</summary>
+    internal bool IsPrivate { get; init; }
+
+    /// <summary>Forgets every file, so whoever still holds the storage holds none of their content.</summary>
+    internal void Clear()
+    {
+        lock (_gate)
+        {
+            _files.Clear();
+        }
+    }
+
     /// <inheritdoc/>
     public override VfsCaps Caps => VfsCaps.Sync | VfsCaps.Async | VfsCaps.SharedMemory | VfsCaps.BlockingOk;
 

@@ -29,6 +29,17 @@ public sealed partial class Pager
     /// <returns>The status. On <see cref="PagerStatus.Error"/> nothing is committed and <see cref="Rollback"/> restores the old state.</returns>
     public PagerStatus Commit()
     {
+        PagerStatus status = CommitSteps();
+        if (status == PagerStatus.Ok)
+        {
+            TrimCache();
+        }
+
+        return status;
+    }
+
+    private PagerStatus CommitSteps()
+    {
         Guard();
         if (_state != TxState.Write && _ccStep == 0)
         {

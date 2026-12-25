@@ -777,6 +777,17 @@ public sealed partial class Pager
     /// <returns>The status.</returns>
     public PagerStatus Rollback()
     {
+        PagerStatus status = RollbackSteps();
+        if (status == PagerStatus.Ok)
+        {
+            TrimCache();
+        }
+
+        return status;
+    }
+
+    private PagerStatus RollbackSteps()
+    {
         Guard();
         if (_state != TxState.Write)
         {

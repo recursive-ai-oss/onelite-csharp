@@ -68,7 +68,7 @@ The B-tree changes pages in an effect phase that must not suspend, so every susp
 * How it holds: page 1, the freelist trunks the calls can touch (those that cover the allocations, and one more for the frees that follow) and, in an auto-vacuum database, the pointer-map pages of every page they can hand out are loaded and stay cached, because while reserving the cache grows past its soft limit instead of evicting. Free frames are set aside for the pages that will be allocated, so the effect phase evicts nothing, reads nothing and cannot spill. The rollback journal is opened if this transaction will journal pages, and its buffer is made roomy enough for every original page the calls can save, so the effect phase never writes.
 * Calls made before the first effect add up (two `ReservePages` calls reserve for both). An effect completing (`Allocate`, `Free` or `PtrmapPut` returning `Ok`) ends the phase; the next reserve call counts afresh. An effect that allocates, frees and writes no pointer-map entry (an insert that fits its leaf) ends the phase through the internal `EndReservePhase`, which the B-tree calls (via `IBtPageSource.EndEffect`) when an insert or delete has finished; otherwise the promises of every such operation would add up for the whole transaction, and so would the spare frames.
 * What the caller must do: a page it will pass to `Free` must be in the cache, so it has to be pinned across the reserve call (it just read or wrote it, and holds the pin until it releases it for `Free`) unless it is already saved in the journal. A pointer-map entry needs its own `ReservePtrmap`. Pages beyond the end of the file need none (their pointer-map page is created in memory).
-* Costs: the reserve may write journal records or grow the journal buffer, and the cache may stay larger than `cache_size` until pages are evicted later. The reserve covers the records the allocator itself saves; pages the B-tree will edit are made writable by the B-tree in its own reserve phase (`MakeWritable` of a cached page that is already journaled never suspends).
+* Costs: the reserve may write journal records or grow the journal buffer, and the cache may stay larger than `cache_size` until the transaction ends ("Giving memory back" below). The reserve covers the records the allocator itself saves; pages the B-tree will edit are made writable by the B-tree in its own reserve phase (`MakeWritable` of a cached page that is already journaled never suspends).
 
 ## Auto-vacuum at commit
 
@@ -81,6 +81,17 @@ In a full auto-vacuum database (auto-vacuum on, incremental flag off) the file h
 5. The header's freelist trunk and count become 0, the database size becomes the final size, and the commit truncates the file as usual.
 
 A free leaf below the final size that nothing moved into, or a page the pointer map calls free that is not on the freelist, is `SQLITE_CORRUPT`. Crash safety is the ordinary commit's: everything cut off is in the journal, and a rolled-back free leaf's content is not restored (the format leaves it open). `PRAGMA incremental_vacuum(N)` runs the same machinery in the middle of a write transaction (`Pager.IncrementalVacuumStep`): it frees `min(N, free)` pages, so the final size is computed with the free pages that stay counted in; the pages below the final size that nothing moved into are rewritten as a fresh freelist (trunk, its leaves, next trunk, ...), and the header gets the new trunk and count. A call with nothing free, or in a database that is not in incremental mode, does nothing.
+
+## Giving memory back
+
+`cache_size` is a soft limit: pinned pages, dirty pages that cannot be spilled and the frames a reserve call sets aside grow the cache past it. It is brought back:
+
+* when a transaction or a read ends (`Commit`, `Rollback`, `EndRead`): clean, unpinned pages are evicted down to `cache_size`, those not used lately first. Up to 512 KiB of spare frames (at least 4 pages, never more than the cache itself) may stay beyond it, so that the next small transaction does not allocate; nothing is done while the cache is within that bound. Buffers no larger than the cache (or 1 MiB, if that is more) stay for the next transaction: the journal buffer here, and in the engine those of a compiled statement kept for reuse. A larger `cache_size` therefore keeps what repeated large transactions use.
+* when `cache_size` is lowered: down to the new size, with no spare.
+* on `PRAGMA shrink_memory` (pragma.html): every page of every database of the connection that is not pinned or dirty, the write buffers outside a write transaction, and the compiled statements kept for reuse.
+* on `Dispose`: all frames, page copies, buffers and the wal-index reference, whoever still holds the pager. Decrypted pages are zeroed before they are dropped. A private in-memory database's storage is emptied when its connection closes; a shared-cache one when its `Database` is disposed and its last connection has closed.
+
+A page is never dropped while pinned or dirty, or while a multi-call operation (a read in flight, a spill, a reserve, an auto-vacuum pass) is half way through.
 
 ## The WAL seam
 

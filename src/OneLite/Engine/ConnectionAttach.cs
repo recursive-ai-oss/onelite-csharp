@@ -177,7 +177,7 @@ public sealed partial class Connection
             RequireLastingFiles(file);
         }
 
-        IVfs vfs = memory ? new MemoryVfs { IsEphemeral = true } : AuxiliaryVfs;
+        IVfs vfs = memory ? new MemoryVfs { IsEphemeral = true, IsPrivate = true } : AuxiliaryVfs;
         if (mustExist && !memory && !vfs.Access(path, AccessMode.Exists))
         {
             throw new OneLiteException(ResultCode.CantOpen, "unable to open database: " + file);
@@ -213,7 +213,7 @@ public sealed partial class Connection
             throw new OneLiteException(ResultCode.CantOpen, "unable to open database: " + file, e.Detail);
         }
 
-        var db = new AttachedDb(name, slot, memory ? string.Empty : eng.Pager.FullPath, eng) { IsMemory = memory && path.Length > 0 };
+        var db = new AttachedDb(name, slot, memory ? string.Empty : eng.Pager.FullPath, eng) { IsMemory = memory && path.Length > 0, OwnStorage = memory ? (MemoryVfs)vfs : null };
         eng.Changed = (root, row) => BlobChanged(slot, root, row);
         try
         {

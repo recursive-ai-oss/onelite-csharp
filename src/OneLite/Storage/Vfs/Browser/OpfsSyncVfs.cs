@@ -395,7 +395,7 @@ public sealed class OpfsSyncVfs : VfsBase
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(buf);
+                ArrayPool<byte>.Shared.Return(buf, clearArray: true);
             }
         }
 

@@ -60,7 +60,23 @@ public sealed partial class Connection
     /// <summary>Marks the open concurrent transaction as one that cannot be replayed row by row (it is then conflict-checked by snapshot).</summary>
     internal void ConcOpaque(string what) => ConcTx?.MarkOpaque(what);
 
+    // Replay compares index keys, so it needs the connection's collations like a running statement.
     private PagerStatus ReplayStep()
+    {
+        Connection? outer = Vm.Scalar.Connection;
+        using Planning.Compiler.ThreadOwner compiling = Planning.Compiler.KeepOwner();
+        Vm.Scalar.Connection = this;
+        try
+        {
+            return Replay();
+        }
+        finally
+        {
+            Vm.Scalar.Connection = outer;
+        }
+    }
+
+    private PagerStatus Replay()
     {
         ConcTrace t = ConcTx!;
         if (_replayer is null)

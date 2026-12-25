@@ -66,6 +66,9 @@ internal sealed class AggState
     private int _frameHead;
     private JsonBuf? _json;
     private SetStore? _seen;
+
+    /// <summary>The bytes of the buffers that can grow with the values aggregated.</summary>
+    internal long BufferBytes => (long)(_bestOwn?.Length ?? 0) + (_concat?.Capacity ?? 0) + ((_frameLens?.Capacity ?? 0) * 8L) + (_json?.A.Length ?? 0);
     private List<byte[]>? _ordered;
     private bool _bestSet;
     private IUserAggregate? _user;

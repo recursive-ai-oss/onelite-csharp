@@ -471,6 +471,17 @@ public sealed partial class Pager
     /// <returns>The status.</returns>
     public PagerStatus EndRead()
     {
+        PagerStatus status = EndReadSteps();
+        if (status == PagerStatus.Ok)
+        {
+            TrimCache();
+        }
+
+        return status;
+    }
+
+    private PagerStatus EndReadSteps()
+    {
         Guard();
         if (_state == TxState.Write)
         {

@@ -96,6 +96,9 @@ public sealed partial class BtCursor : IDisposable
     private Mem[] _savedMems = Array.Empty<Mem>();
     private bool _savedMemsReady;
 
+    /// <summary>The bytes of the cursor's own buffers, which grow with the largest entry it has handled.</summary>
+    internal long BufferBytes => (long)_scratch.Length + _savedKey.Length + _delKey.Length + _gbuf.Length + _cellBuf.Length + (_logDeleteKey?.Length ?? 0);
+
     internal BtCursor(BTree tree)
     {
         Tree = tree;

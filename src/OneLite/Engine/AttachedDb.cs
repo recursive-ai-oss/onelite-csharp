@@ -18,6 +18,9 @@ internal sealed class AttachedDb : IDisposable
 
     /// <summary>True for a private in-memory database (":memory:", or an empty file name that stays small).</summary>
     internal bool IsMemory { get; init; }
+
+    /// <summary>The private storage of an attached in-memory database, emptied when it is detached or the connection closes.</summary>
+    internal Storage.Vfs.MemoryVfs? OwnStorage { get; init; }
     private readonly StorageEngine _engine;
     private BtContext? _ctx;
     private uint _lastCookie;
@@ -175,5 +178,9 @@ internal sealed class AttachedDb : IDisposable
         }
     }
 
-    public void Dispose() => _engine.Dispose();
+    public void Dispose()
+    {
+        _engine.Dispose();
+        OwnStorage?.Clear();
+    }
 }

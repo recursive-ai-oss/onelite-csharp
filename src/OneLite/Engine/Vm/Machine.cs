@@ -351,6 +351,12 @@ internal sealed partial class Machine
     {
         _writing = false;
         DropTransient();
+        // Nothing of the finished run's rows stays with the parked program.
+        Array.Clear(R);
+        Array.Clear(_wins);
+        _rowSet?.Clear();
+        _rowKeys?.Clear();
+        _retRows?.Clear();
         foreach (VmCursor c in _cur)
         {
             c.Bt?.Park();
@@ -366,6 +372,39 @@ internal sealed partial class Machine
         }
 
         _finished = true;
+    }
+
+    /// <summary>
+    /// True if the buffers a parked machine would keep add up to more than <paramref name="budget"/> bytes (the large ones: registers, cursors,
+    /// aggregates and row sets, and those of the programs it has run inside it).
+    /// </summary>
+    internal bool HoldsMoreThan(long budget) => budget < 0 || budget - BufferBytes() < 0;
+
+    private long BufferBytes()
+    {
+        long n = (long)(_tmpA?.Length ?? 0) + (_tmpB?.Length ?? 0) + (_tmpOwn?.Length ?? 0) + _recBuf.Length + (_pendingRec?.Length ?? 0)
+            + ((_rowSet?.Capacity ?? 0) * 8L) + ((_rowKeys?.Capacity ?? 0) * 8L) + ((_retRows?.Capacity ?? 0) * 8L);
+        foreach (byte[]? b in _own)
+        {
+            n += b?.Length ?? 0;
+        }
+
+        foreach (VmCursor c in _cur)
+        {
+            n += c.Bt?.BufferBytes ?? 0;
+        }
+
+        foreach (AggState? a in _aggs)
+        {
+            n += a?.BufferBytes ?? 0;
+        }
+
+        foreach (Machine? sm in _subs)
+        {
+            n += sm?.BufferBytes() ?? 0;
+        }
+
+        return n + (_fk?.BufferBytes() ?? 0) + (_trgM?.BufferBytes() ?? 0);
     }
 
     /// <summary>Makes a parked machine ready to run its program from the start for a new statement.</summary>
@@ -416,10 +455,30 @@ internal sealed partial class Machine
 
     // ------------------------------------------------------------------ the loop
 
+    // The per-thread context of the program that is running. It is restored, not cleared: a function, trigger or virtual table can run a statement
+    // inside this one, and nothing on the thread may keep a connection or a value alive once the run returns.
     internal RunResult Run()
     {
+        Connection? outer = Scalar.Connection;
+        TextEncoding outerEncoding = Values.BlobEncoding;
+        using Planning.Compiler.ThreadOwner compiling = Planning.Compiler.KeepOwner();
         Values.BlobEncoding = _enc;
         Scalar.Connection = _conn;
+        try
+        {
+            return RunSteps();
+        }
+        finally
+        {
+            Scalar.Connection = outer;
+            Values.BlobEncoding = outerEncoding;
+            JsonCache.Clear();
+            JsonScratch.Scrub();
+        }
+    }
+
+    private RunResult RunSteps()
+    {
         DateFuncs.BeginStatement();
         if (_finished)
         {

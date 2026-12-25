@@ -189,14 +189,24 @@ public sealed class OneLiteConnection : DbConnection
     private static void Release(OneLiteDatabase? db, SharedMemoryDatabase? shared, string? sharedName)
     {
         db?.Dispose();
-        if (shared is not null && sharedName is not null)
+        if (shared is null)
         {
-            lock (s_shared)
+            return;
+        }
+
+        if (sharedName is null)
+        {
+            // A private in-memory database: a disposed statement or connection the caller still holds must not hold its content.
+            shared.Vfs.Clear();
+            return;
+        }
+
+        lock (s_shared)
+        {
+            if (--shared.Users <= 0)
             {
-                if (--shared.Users <= 0)
-                {
-                    s_shared.TryRemove(sharedName, out _);
-                }
+                s_shared.TryRemove(sharedName, out _);
+                shared.Vfs.Clear();
             }
         }
     }

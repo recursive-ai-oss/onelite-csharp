@@ -292,12 +292,54 @@ public sealed partial class Database : IDisposable, IAsyncDisposable
             Cipher = _options.Cipher,
         };
         // A private in-memory database belongs to its connection; only a shared-cache URI shares one between connections.
-        IVfs vfs = _memory && !_memoryShared ? new MemoryVfs { IsEphemeral = true } : _vfs;
+        IVfs vfs = _memory && !_memoryShared ? new MemoryVfs { IsEphemeral = true, IsPrivate = true } : _vfs;
         return (po, vfs, busy);
+    }
+
+    // A shared in-memory database is let go once this Database is disposed and its last connection has closed.
+    private readonly Lock _sharing = new();
+    private int _sharers;
+    private bool _disposedShared;
+
+    private void LeaveShared(bool database)
+    {
+        // A URI can ask for a shared cache over a file too; only an in-memory database has storage to let go.
+        if (!(_memory && _memoryShared))
+        {
+            return;
+        }
+
+        lock (_sharing)
+        {
+            if (database)
+            {
+                _disposedShared = true;
+            }
+            else
+            {
+                _sharers--;
+            }
+
+            if (_disposedShared && _sharers == 0)
+            {
+                ((MemoryVfs)_vfs).Clear();
+            }
+        }
     }
 
     private Connection Wrap(StorageEngine engine, IVfs vfs, BusyPolicy busy)
     {
+        Action? closed = null;
+        if (_memory && _memoryShared)
+        {
+            lock (_sharing)
+            {
+                _sharers++;
+            }
+
+            closed = () => LeaveShared(database: false);
+        }
+
         return new Connection(engine)
         {
             ForeignKeysEnabled = _options.ForeignKeys,
@@ -305,6 +347,7 @@ public sealed partial class Database : IDisposable, IAsyncDisposable
             OpenedReadOnly = _readOnly,
             Busy = busy,
             SortVfs = vfs,
+            Closed = closed,
 
             SortMemoryLimit = SortBudget(_options.CacheSize),
         };
@@ -321,11 +364,19 @@ public sealed partial class Database : IDisposable, IAsyncDisposable
     }
 
     /// <summary>Closes the connection the happy-path methods use, if there is one. Connections from <see cref="Connect"/> belong to the caller.</summary>
-    public void Dispose() => DisposePrimary();
+    public void Dispose()
+    {
+        DisposePrimary();
+        LeaveShared(database: true);
+    }
 
     /// <summary>Closes the happy-path connection, rolling back an open transaction.</summary>
     /// <returns>A task that completes when the connection is closed.</returns>
-    public ValueTask DisposeAsync() => DisposePrimaryAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await DisposePrimaryAsync().ConfigureAwait(false);
+        LeaveShared(database: true);
+    }
 }
 
 /// <summary>
@@ -755,6 +806,7 @@ public sealed partial class Connection : IDisposable, IAsyncDisposable
     /// <summary>Compiles one statement (parse, then name resolution against the schema).</summary>
     internal VmProgram CompileSql(string sql, out string tail, out bool empty, PlanMode mode = PlanMode.Off)
     {
+        using Compiler.ThreadOwner owner = Compiler.KeepOwner();
         try
         {
             try
@@ -1395,7 +1447,38 @@ public sealed partial class Connection : IDisposable, IAsyncDisposable
 
         _temp?.Dispose();
         await _engine.DisposeAsync().ConfigureAwait(false);
+        ReleaseMemory();
     }
+
+    /// <summary>pragma shrink_memory: gives back every cached page that is not in use, and the programs kept for later prepares.</summary>
+    internal void ShrinkMemory()
+    {
+        _programs.Clear();
+        _pager.ShrinkMemory();
+        foreach (AttachedDb a in Attached)
+        {
+            a.Engine.Pager.ShrinkMemory();
+        }
+
+        _temp?.Pager.ShrinkMemory();
+    }
+
+    // After the pagers have closed: the kept programs, and an in-memory database that was this connection's alone.
+    private void ReleaseMemory()
+    {
+        _programs.Clear();
+        _loader = null;
+        if (_sortVfs is MemoryVfs { IsPrivate: true } own)
+        {
+            own.Clear();
+        }
+
+        Closed?.Invoke();
+        Closed = null;
+    }
+
+    /// <summary>Told once when the connection has closed.</summary>
+    internal Action? Closed { get; set; }
 
     /// <summary>Closes the connection after finalizing its statements. Releases the file lock.</summary>
     public void Dispose()
@@ -1418,5 +1501,6 @@ public sealed partial class Connection : IDisposable, IAsyncDisposable
 
         _temp?.Dispose();
         _engine.Dispose();
+        ReleaseMemory();
     }
 }

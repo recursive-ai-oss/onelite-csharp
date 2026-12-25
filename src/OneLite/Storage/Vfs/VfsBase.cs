@@ -74,7 +74,7 @@ public abstract class VfsFileBase : IVfsFile
         }
         finally
         {
-            System.Buffers.ArrayPool<byte>.Shared.Return(buf);
+            System.Buffers.ArrayPool<byte>.Shared.Return(buf, clearArray: true);
         }
     }
 
@@ -92,7 +92,7 @@ public abstract class VfsFileBase : IVfsFile
         }
         finally
         {
-            System.Buffers.ArrayPool<byte>.Shared.Return(buf);
+            System.Buffers.ArrayPool<byte>.Shared.Return(buf, clearArray: true);
         }
     }
 

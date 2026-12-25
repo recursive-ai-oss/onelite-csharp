@@ -94,10 +94,39 @@ internal sealed class JsonBuf
 internal static class JsonScratch
 {
     [ThreadStatic] private static JsonBuf[]? t_bufs;
+    [ThreadStatic] private static bool t_used;
+
+    // A buffer no larger than this stays for the thread's next statement.
+    private const int KeptBytes = 64 * 1024;
+
+    /// <summary>Wipes what the buffers held and lets the large ones go; called when a statement stops running.</summary>
+    internal static void Scrub()
+    {
+        if (!t_used)
+        {
+            return;
+        }
+
+        t_used = false;
+        foreach (JsonBuf b in t_bufs!)
+        {
+            if (b.A.Length > KeptBytes)
+            {
+                b.A = new byte[256];
+            }
+            else
+            {
+                Array.Clear(b.A);
+            }
+
+            b.Len = 0;
+        }
+    }
 
     internal static JsonBuf Get(int i)
     {
         t_bufs ??= [new JsonBuf(), new JsonBuf(), new JsonBuf(), new JsonBuf(), new JsonBuf(), new JsonBuf(), new JsonBuf(), new JsonBuf()];
+        t_used = true;
         JsonBuf b = t_bufs[i];
         b.Len = 0;
         return b;
