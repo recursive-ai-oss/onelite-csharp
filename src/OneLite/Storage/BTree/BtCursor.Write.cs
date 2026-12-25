@@ -39,6 +39,9 @@ public sealed partial class BtCursor
     private WOp _wop;
     private int _iph, _icmp;
     private int _dph, _delLevel, _delOvflCount;
+    private bool _delFreed;
+    private bool _delNextRead;
+    private uint _delNext;
     private bool _delPred, _delPredStarted, _underfull;
     private long _delRowid;
     private uint _delOvflNext;
@@ -963,6 +966,8 @@ public sealed partial class BtCursor
                         _delPredStarted = false;
                         _delRowid = ci.Rowid;
                         _delOvflNext = ci.Overflow;
+                        _delFreed = false;
+                        _delNextRead = false;
                         _delOvflCount = ci.PayloadSize > ci.Local ? (int)((ci.PayloadSize - ci.Local + _ctx.Usable - 5) / (_ctx.Usable - 4)) : 0;
                         if (_delOvflCount > _src.PageCount)
                         {
@@ -1050,23 +1055,51 @@ public sealed partial class BtCursor
                                 throw OneLiteException.Corrupt(_pages[_delLevel]!.Number, "overflow chain ends early");
                             }
 
-                            BtStatus st = Get(_delOvflNext, out PageHandle? op);
-                            if (st != BtStatus.Ok)
+                            // Read, then reserve, then free. Each request can suspend and the step repeats from here, so what was read is kept.
+                            BtStatus st;
+                            if (!_delNextRead)
                             {
-                                return st;
+                                st = Get(_delOvflNext, out PageHandle? op);
+                                if (st != BtStatus.Ok)
+                                {
+                                    return st;
+                                }
+
+                                _delNext = Pg.U32(op!.Data, 0);
+                                _src.Release(op);
+                                _delNextRead = true;
                             }
 
-                            uint next = Pg.U32(op!.Data, 0);
-                            _src.Release(op);
                             st = _src.ReservePtrmap(_delOvflNext);
                             if (st != BtStatus.Ok)
                             {
                                 return st;
                             }
 
+                            // Reserve after the read: reading a chain page can evict the freelist pages an earlier reservation cached.
+                            st = _src.Reserve(0, 1);
+                            if (st != BtStatus.Ok)
+                            {
+                                return st;
+                            }
+
                             _src.Free(_delOvflNext);
-                            _delOvflNext = next;
+                            _delFreed = true;
+                            _delOvflNext = _delNext;
+                            _delNextRead = false;
                             _delOvflCount--;
+                        }
+
+                        _dph = _delFreed ? 7 : 6;
+                        break;
+                    }
+                case 7:
+                    {
+                        // The frees used up the reservation for the balance that follows, so it is made again.
+                        BtStatus st = ReserveDelete();
+                        if (st != BtStatus.Ok)
+                        {
+                            return st;
                         }
 
                         _dph = 6;
