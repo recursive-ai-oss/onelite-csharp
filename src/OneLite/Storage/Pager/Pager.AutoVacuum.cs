@@ -10,6 +10,12 @@ namespace RecursiveAI.OneLite.Storage.Pager;
 /// </summary>
 public interface IPageRelocator
 {
+    /// <summary>The pager gave up the operation that was calling <see cref="Relocate"/> (stopped or failed): drop the progress kept for it and release its pages.</summary>
+    /// <param name="pager">The pager.</param>
+    void Forget(Pager pager)
+    {
+    }
+
     /// <summary>
     /// Called after the pager has copied the content of page <paramref name="oldPage"/> verbatim into page <paramref name="newPage"/> (which is writable
     /// and journaled) and recorded <paramref name="newPage"/> in the pointer map with the same <paramref name="type"/> and <paramref name="parent"/>.

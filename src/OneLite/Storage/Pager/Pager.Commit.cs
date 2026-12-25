@@ -5,6 +5,16 @@ namespace RecursiveAI.OneLite.Storage.Pager;
 
 public sealed partial class Pager
 {
+    /// <summary>Commits that have passed their commit point. A stopped statement uses it to tell whether it is too late to undo.</summary>
+    internal long CommitCount { get; private set; }
+
+    /// <summary>
+    /// True while the outstanding request belongs to a rollback or to the step that ends a commit: whoever stops the statement finishes it
+    /// first, since neither can be left half done.
+    /// </summary>
+    internal bool MustFinish => _pending && (_rbStep != 0 || _req.Phase is ResumeState.FinalizeDelete or ResumeState.FinalizeTruncate
+        or ResumeState.FinalizeZeroHeader or ResumeState.FinalizeSync or ResumeState.CommitUnlock);
+
     private int _cmStep;
     private int _cmPhase;
     private int _cmWrite;
@@ -33,6 +43,11 @@ public sealed partial class Pager
         if (_state != TxState.Write && _ccStep == 0)
         {
             return PagerStatus.Ok;
+        }
+
+        if (_rollbackOnly)
+        {
+            return RefuseCommit();
         }
 
         if (_wal != null)
@@ -420,6 +435,7 @@ public sealed partial class Pager
                         _changeCounter = _cmNewCounter;
                         _hasHeader = true;
                         _origSize = _dbSize;
+                        CommitCount++;
                         EndRekey(committed: true);
                     }
 

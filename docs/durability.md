@@ -15,7 +15,13 @@ What the pager writes, in what order, and what a crash at each point leaves behi
 ## Which pages are journaled (observed and documented)
 
 * Only pages that existed at the start of the transaction. Growing the file (23 → 44 pages) journaled only pages ≤ 23. The page number order is the order of first modification, each page once.
-* fileformat2 §3: freelist leaf pages are not journaled. We follow it: a page taken from the free list that was a leaf when the transaction began is not journaled; a page freed *during* the transaction is journaled when freed.
+* fileformat2 §3: freelist leaf pages are not journaled. We follow it: a page taken from the free list that was a leaf when the transaction began is not journaled; a page freed *during* the transaction is journaled when freed. "Was a leaf when the transaction began" is the whole condition: only an auto-vacuum can turn a trunk into a leaf without writing it, so it journals every trunk (and saves it for open savepoints) before it rebuilds the list.
+
+## Operations left half done
+
+* A statement that was changing the database, or ending a transaction, and is stopped while it waits for storage (cancelled, `Abandon`, `Reset`, `Dispose`) rolls back the whole transaction, and nothing the statement was in the middle of is used again: its machine and cursors are dropped, and the pager, the auto-vacuum relocation and a schema load start over. Once the commit point is passed it is too late: the statement reports success. A rollback and the last step of a commit cannot be stopped; `Reset` and `Dispose` finish them first.
+* A `ROLLBACK TO` or statement rollback that fails rolls back the whole transaction.
+* The pager refuses to commit a transaction in which a commit, a vacuum or a savepoint rollback stopped half way.
 
 ## Commit sequences (observed, one-row update, 4096-byte pages)
 

@@ -176,6 +176,7 @@ public sealed partial class Pager
         _jDurable = false;
         _jHasRecords = false;
         _pastCommitPoint = false;
+        _rollbackOnly = false;
         _dbModified = false;
         _dirty.Clear();
         foreach (PageFrame f in _frames)
@@ -1092,6 +1093,7 @@ public sealed partial class Pager
         _rpStep = 0;
         _rmStep = 0;
         _rjStep = 0;
+        _relocator?.Forget(this);
         _avStep = 0;
         _avActive = false;
         _avExplicit = false;
