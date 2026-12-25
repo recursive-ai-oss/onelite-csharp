@@ -207,15 +207,23 @@ public static class MultiCommit
             return;
         }
 
+        // As the reference: every file is locked before a super-journal or its name is written, so a reader makes COMMIT busy while nothing
+        // names one, and a later COMMIT writes its own.
+        foreach (Pager p in changed)
+        {
+            Drive(p, p.LockForCommit);
+        }
+
         IVfs vfs = journaled[0].Vfs;
         string mj = Pager.NewSuperJournalName((main.IsEphemeral ? journaled[0] : main).FullPath);
         byte[] content = Pager.SuperJournalContent(journaled.ConvertAll(static p => p.JournalFullPath));
-        using (IVfsFile f = vfs.Open(mj, VfsOpenOptions.ReadWrite | VfsOpenOptions.Create | VfsOpenOptions.Exclusive | VfsOpenOptions.SuperJournal))
+        SuperJournal(() =>
         {
+            using IVfsFile f = vfs.Open(mj, VfsOpenOptions.ReadWrite | VfsOpenOptions.Create | VfsOpenOptions.Exclusive | VfsOpenOptions.SuperJournal);
             f.Write(0, content);
             f.Sync(SyncMode.Normal);
             f.SyncDirectory();
-        }
+        });
 
         foreach (Pager p in changed)
         {
@@ -228,7 +236,7 @@ public static class MultiCommit
             Drive(p, p.WriteDatabase);
         }
 
-        vfs.Delete(mj, syncDirectory: true);
+        SuperJournal(() => vfs.Delete(mj, syncDirectory: true));
         foreach (Pager p in changed)
         {
             Drive(p, p.FinishCommit);
@@ -240,6 +248,19 @@ public static class MultiCommit
             {
                 p.CommitSync();
             }
+        }
+    }
+
+    private static void SuperJournal(Action io)
+    {
+        try
+        {
+            io();
+        }
+        catch (VfsException e)
+        {
+            int code = e.ExtendedCode == 0 ? ResultCode.IoErr : e.ExtendedCode;
+            throw new OneLiteException(code, Pager.Msg(code), "the super-journal: " + e.Message, e);
         }
     }
 

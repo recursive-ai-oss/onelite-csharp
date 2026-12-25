@@ -150,6 +150,7 @@ public sealed partial class Pager
         _jPendingPages.Clear();
         _jDurable = false;
         _jHasRecords = false;
+        _pastCommitPoint = false;
         _dbModified = false;
         _dirty.Clear();
         foreach (PageFrame f in _frames)
@@ -286,14 +287,14 @@ public sealed partial class Pager
 
                         _jfile = _comp.File;
                         InitJournalState();
-                        _ajStep = _journalMode == JournalMode.Persist ? 2 : 1;
+                        _ajStep = 2;
                         break;
                     }
 
                     _ajStep = 1;
                     break;
                 case 2:
-                    // A PERSIST journal is reused and may hold stale segments from an older transaction after what we write now.
+                    // The file may be left from an older transaction (PERSIST reuses it, and so does a later connection in another journal mode).
                     if (!Io(ResumeState.JournalOpen, new IoRequest { Kind = IoKind.FileSize, File = _jfile, Cancellable = true }))
                     {
                         return PagerStatus.Pending;
@@ -305,6 +306,36 @@ public sealed partial class Pager
                     }
 
                     _jStaleEnd = _comp.Value;
+                    _ajStep = _jStaleEnd == 0 ? 1 : _journalMode != JournalMode.Persist ? 4 : _jStaleEnd >= 8 ? 3 : 1;
+                    break;
+                case 3:
+                    // A super-journal's name is read from the very end of the file. An old one left there would be taken for this
+                    // transaction's, and playback would discard the journal because that super-journal is gone.
+                    if (!Io(ResumeState.JournalOpen, new IoRequest { Kind = IoKind.Read, File = _jfile, Offset = _jStaleEnd - 8, Length = 8, Data = _h12, Cancellable = true }))
+                    {
+                        return PagerStatus.Pending;
+                    }
+
+                    if (_comp.Status != 0)
+                    {
+                        return FailIo(_comp.Status, "reading the old journal failed");
+                    }
+
+                    _ajStep = _comp.Value == 8 && _h12.AsSpan(0, 8).SequenceEqual(JournalFormat.Magic) ? 4 : 1;
+                    break;
+                case 4:
+                    // nothing in it is valid any more: we hold RESERVED and a hot journal was played back before
+                    if (!Io(ResumeState.JournalOpen, new IoRequest { Kind = IoKind.Truncate, File = _jfile, Offset = 0 }))
+                    {
+                        return PagerStatus.Pending;
+                    }
+
+                    if (_comp.Status != 0)
+                    {
+                        return FailIo(_comp.Status, "truncating the old journal failed");
+                    }
+
+                    _jStaleEnd = 0;
                     _ajStep = 1;
                     break;
                 case 1:
@@ -927,7 +958,7 @@ public sealed partial class Pager
                 case 23:
                 {
                     // a journal is retired only after the database is back as it was
-                    PagerStatus s = _jfile != null || _fjStep != 0 ? FinalizeJournal(ref _jfile) : PagerStatus.Ok;
+                    PagerStatus s = _jfile != null || _fjStep != 0 ? FinalizeJournal(ref _jfile, _jTrailerDone) : PagerStatus.Ok;
                     if (s != PagerStatus.Ok)
                     {
                         return s;
@@ -950,7 +981,7 @@ public sealed partial class Pager
                     }
 
                     _dirty.Clear();
-                    PagerStatus s = _jfile != null || _fjStep != 0 ? FinalizeJournal(ref _jfile) : PagerStatus.Ok;
+                    PagerStatus s = _jfile != null || _fjStep != 0 ? FinalizeJournal(ref _jfile, _jTrailerDone) : PagerStatus.Ok;
                     if (s != PagerStatus.Ok)
                     {
                         return s;
