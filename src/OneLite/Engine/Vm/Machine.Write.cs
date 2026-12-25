@@ -63,6 +63,42 @@ internal sealed partial class Machine
     private readonly RecordView _wview = new();
     private byte[]? _tmpOwn;
 
+    private long _commitsAtStart;
+
+    /// <summary>
+    /// The statement was stopped from outside while a request was outstanding (a cancelled step, Reset or Dispose). A statement that was
+    /// changing the database, or ending a transaction, and has not committed rolls the whole transaction back, as sqlite3_interrupt does for a
+    /// write: what it had done so far is never kept.
+    /// </summary>
+    internal void Interrupt()
+    {
+        bool ending = _wstep != 0 && _conn.ConcTx is null && _pc < _prog.Code.Length && _prog.Code[_pc].Op == Op.TxControl;
+        if ((!_writing && !ending) || _conn.Pager.CommitCount != _commitsAtStart)
+        {
+            return;
+        }
+
+        if (_fwReloading)
+        {
+            // the nested read of the schema reload
+            _conn.ReaderDone();
+            _fwReloading = false;
+        }
+
+        if (!_fwError)
+        {
+            _fw = 0;
+            _fwReloaded = false;
+        }
+
+        _writing = true;
+        _wstep = 0;
+        Error = new OneLiteException(ResultCode.Interrupt, "interrupted");
+        _errAction = ErrorAction.Rollback;
+        _failed = true;
+        _cleanupFailed = true;
+    }
+
     /// <summary>True while the statement has changes the connection must still commit, roll back or release.</summary>
     internal bool Writing => _writing;
 
@@ -569,6 +605,7 @@ internal sealed partial class Machine
         if (!_writing)
         {
             _writing = true;
+            _commitsAtStart = _conn.Pager.CommitCount;
             // A statement inside a transaction is a savepoint of its own, so that a constraint failure undoes just this statement (lang_conflict ABORT).
             _noStmtSp = !_conn.AutoCommit && _conn.ConcTx is null && _conn.Attached.Count == 0 && _prog.NoStatementSavepoint;
             _stmtDirty = false;
@@ -928,6 +965,7 @@ internal sealed partial class Machine
             switch (_wstep)
             {
                 case 0:
+                    _commitsAtStart = pg.CommitCount;
                     switch (ins.P1)
                     {
                         case 0:

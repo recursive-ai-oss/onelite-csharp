@@ -48,6 +48,9 @@ public sealed class BtRelocator : IPageRelocator
         }
     }
 
+    /// <inheritdoc/>
+    public void Forget(PagerClass pager) => Reset(pager);
+
     private void Reset(PagerClass pager)
     {
         if (_parentFrame != null)

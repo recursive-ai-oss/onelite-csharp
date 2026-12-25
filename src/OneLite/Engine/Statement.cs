@@ -83,6 +83,9 @@ public sealed class Statement : IDisposable, IAsyncDisposable
     private byte[]?[] _varBytes;
     private Phase _phase;
     private bool _pending;
+
+    // The run was stopped or failed part way: what the machine and its cursors still remember of it must not reach another run.
+    private bool _spent;
     private bool _disposed;
     private OneLiteException? _error;
     private byte[]?[] _convert;
@@ -389,6 +392,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
     private StepStatus Fail(OneLiteException e)
     {
         _error = e;
+        _spent = true;
         _phase = Phase.Failed;
         return StepStatus.Error;
     }
@@ -410,11 +414,8 @@ public sealed class Statement : IDisposable, IAsyncDisposable
     /// <summary>Drops the outstanding request without completing it, then resets the statement.</summary>
     public void Abandon()
     {
-        if (_pending)
-        {
-            _conn.Pager.Abandon();
-            _pending = false;
-        }
+        FinishUnstoppable();
+        AbandonPending();
 
         Reset();
     }
@@ -455,6 +456,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
     /// <exception cref="OperationCanceledException">The token was cancelled while the statement waited for I/O.</exception>
     public ValueTask<bool> StepAsync(CancellationToken ct = default)
     {
+        long commits = _conn.Pager.CommitCount;
         switch (Advance())
         {
             case StepStatus.Row:
@@ -462,13 +464,13 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             case StepStatus.Done:
                 return new ValueTask<bool>(false);
             case StepStatus.Pending:
-                return StepAsyncPending(ct);
+                return StepAsyncPending(commits, ct);
             default:
                 return ValueTask.FromException<bool>(_error!);
         }
     }
 
-    private async ValueTask<bool> StepAsyncPending(CancellationToken ct)
+    private async ValueTask<bool> StepAsyncPending(long commits, CancellationToken ct)
     {
         for (; ; )
         {
@@ -476,13 +478,15 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             {
                 await _conn.Pager.ExecuteAsync(ct).ConfigureAwait(false);
             }
+            catch (OperationCanceledException) when (_conn.Pager.CommitCount != commits)
+            {
+                // Too late to cancel: the commit has happened. Finish without the token and report what was done.
+                ct = CancellationToken.None;
+                continue;
+            }
             catch (OperationCanceledException)
             {
-                if (_pending)
-                {
-                    _conn.Pager.Abandon();
-                    _pending = false;
-                }
+                AbandonPending();
 
                 await ResetAsync().ConfigureAwait(false);
 
@@ -514,11 +518,8 @@ public sealed class Statement : IDisposable, IAsyncDisposable
     public void Reset()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_pending)
-        {
-            _conn.Pager.Abandon();
-            _pending = false;
-        }
+        FinishUnstoppable();
+        AbandonPending();
 
         ReleaseBlocked();
         if (_machine.Writing)
@@ -526,8 +527,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             _machine.FinishWriteSync();
         }
 
-        _machine.ReleaseForReset();
-        _machine.Rewind();
+        ReleaseRun();
         _error = null;
         _phase = Phase.Ready;
     }
@@ -545,6 +545,54 @@ public sealed class Statement : IDisposable, IAsyncDisposable
         _machine = new Machine(_conn, p, _vars) { _owner = this };
     }
 
+    private void ReleaseRun()
+    {
+        if (_spent)
+        {
+            _spent = false;
+            _machine.Close();
+            _machine = new Machine(_conn, _prog, _vars) { _owner = this };
+        }
+        else
+        {
+            _machine.ReleaseForReset();
+            _machine.Rewind();
+        }
+    }
+
+    // Drops the outstanding request; a write it belongs to is then rolled back, not finished.
+    private void AbandonPending()
+    {
+        if (_pending)
+        {
+            _conn.ForgetStoppedWork();
+            _conn.Pager.Abandon();
+            _pending = false;
+            _spent = true;
+            _machine.Interrupt();
+        }
+    }
+
+    private void FinishUnstoppable()
+    {
+        while (_pending && _conn.Pager.MustFinish)
+        {
+            _conn.Pager.ExecuteSync();
+            _pending = false;
+            Advance();
+        }
+    }
+
+    private async ValueTask FinishUnstoppableAsync()
+    {
+        while (_pending && _conn.Pager.MustFinish)
+        {
+            await _conn.Pager.ExecuteAsync().ConfigureAwait(false);
+            _pending = false;
+            Advance();
+        }
+    }
+
     internal void AbortForRollback(bool keepReads = false) => _machine.Abort(keepReads);
 
     /// <summary>
@@ -555,11 +603,8 @@ public sealed class Statement : IDisposable, IAsyncDisposable
     public async ValueTask ResetAsync()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_pending)
-        {
-            _conn.Pager.Abandon();
-            _pending = false;
-        }
+        await FinishUnstoppableAsync().ConfigureAwait(false);
+        AbandonPending();
 
         ReleaseBlocked();
         if (_machine.Writing)
@@ -572,8 +617,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
 
     private void ResetAfterWrite()
     {
-        _machine.ReleaseForReset();
-        _machine.Rewind();
+        ReleaseRun();
         _error = null;
         _phase = Phase.Ready;
     }
@@ -587,11 +631,8 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             return;
         }
 
-        if (_pending)
-        {
-            _conn.Pager.Abandon();
-            _pending = false;
-        }
+        await FinishUnstoppableAsync().ConfigureAwait(false);
+        AbandonPending();
 
         ReleaseBlocked();
         if (_machine.Writing)
@@ -599,7 +640,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             await _machine.FinishWriteAsync().ConfigureAwait(false);
         }
 
-        bool keep = _planMode == PlanMode.Off && _conn.CanKeep(_prog);
+        bool keep = !_spent && _planMode == PlanMode.Off && _conn.CanKeep(_prog);
         await _conn.WithAsyncAbort(keep ? _machine.Park : _machine.Close).ConfigureAwait(false);
         _disposed = true;
         _conn.Forget(this);
@@ -617,6 +658,8 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             return;
         }
 
+        FinishUnstoppable();
+        AbandonPending();
         ReleaseBlocked();
         if (_machine.Writing)
         {
@@ -624,7 +667,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             _machine.FinishWriteSync();
         }
 
-        bool keep = _planMode == PlanMode.Off && _conn.CanKeep(_prog);
+        bool keep = !_spent && _planMode == PlanMode.Off && _conn.CanKeep(_prog);
         if (keep)
         {
             _machine.Park();

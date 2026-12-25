@@ -58,7 +58,7 @@ Writing to an attached database inside the transaction is `SQLITE_ERROR`.
 
 ## Cancelling and giving up
 
-Cancelling `COMMIT` (a cancelled token, or `Abandon` of the statement) while it waits for storage after taking the write lock **releases the lock at once and drops the transaction's cached changes**. The transaction cannot be committed afterwards: only `ROLLBACK` works, and `WriteAsync` runs the delegate again from the start. Before the lock is taken, cancelling leaves nothing behind. Commit phases that write WAL frames or sync cannot be cancelled; they run to the end.
+Cancelling `COMMIT` (a cancelled token, or `Abandon` of the statement) while it waits for storage after taking the write lock **releases the lock at once and drops the transaction's cached changes**. The transaction cannot be committed afterwards: only `ROLLBACK` works, and `WriteAsync` runs the delegate again from the start. Before the lock is taken, cancelling leaves nothing behind and the transaction stays open. Commit phases that write WAL frames or sync cannot be cancelled; they run to the end.
 
 A process killed at any point either leaves unpublished frames (the next writer overwrites them and recovery cuts them at the first frame whose salt or checksum fails) or has published the commit. Nothing half replayed is ever visible, because replay only touches private pages and unpublished WAL space.
 

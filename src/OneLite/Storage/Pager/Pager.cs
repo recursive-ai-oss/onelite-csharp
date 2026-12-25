@@ -431,6 +431,7 @@ public sealed partial class Pager : IDisposable, IAsyncDisposable
     /// <summary>Drops the outstanding request without completing it (the caller will not re-enter the operation; call <see cref="Rollback"/> next if in a write transaction).</summary>
     public void Abandon()
     {
+        MarkHalfDone();
         ConcAbandon();
         _pending = false;
         _hasComp = false;
@@ -454,8 +455,34 @@ public sealed partial class Pager : IDisposable, IAsyncDisposable
         }
     }
 
+    // A write transaction with a commit, a vacuum or a savepoint rollback stopped half way holds changes that do not fit together: it must not
+    // be committed. Cleared when the transaction ends.
+    private bool _rollbackOnly;
+
+    private void MarkHalfDone()
+    {
+        if (_state == TxState.Write && _rbStep == 0 && _cmFinish == 0 && (_cmStep != 0 || _cmPhase != 0 || _cmWrite != 0 || _avStep != 0 || _rsIdx != 0))
+        {
+            _rollbackOnly = true;
+        }
+    }
+
+    // As MarkHalfDone, for an operation that failed: a commit that was refused after its preparation may be tried again, one refused inside it
+    // may not, and a vacuum statement that fails is undone by its savepoint.
+    private void MarkFailed()
+    {
+        if (_state == TxState.Write && (_rsIdx != 0 || (_avStep != 0 && (!_avExplicit || _spLevel == 0))))
+        {
+            _rollbackOnly = true;
+        }
+    }
+
+    private PagerStatus RefuseCommit() =>
+        Fail(ResultCode.Error, "an earlier operation of this transaction was stopped half way; it can only be rolled back");
+
     private PagerStatus Fail(int extended, string detail, Exception? inner = null)
     {
+        MarkFailed();
         _error = new OneLiteException(extended, Msg(extended), detail, inner);
         _pending = false;
         _hasComp = false;
@@ -466,6 +493,7 @@ public sealed partial class Pager : IDisposable, IAsyncDisposable
     // For a layer above the pager (the B-tree's relocation callback) that found the file damaged mid-operation.
     internal PagerStatus FailWith(OneLiteException error)
     {
+        MarkFailed();
         _error = error;
         _pending = false;
         _hasComp = false;
@@ -611,7 +639,8 @@ public sealed partial class Pager : IDisposable, IAsyncDisposable
         IoRequest r = _req;
         IoCompletion c = default;
         _ioFailure = null;
-        CancellationToken t = r.Cancellable ? ct : CancellationToken.None;
+        // a rollback, once begun, cannot be cancelled
+        CancellationToken t = r.Cancellable && _rbStep == 0 ? ct : CancellationToken.None;
         try
         {
             switch (r.Kind)

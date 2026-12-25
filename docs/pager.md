@@ -94,6 +94,7 @@ An I/O error ends the transaction, as it does in the reference shell. Observed o
 OneLite does the same on every path:
 
 * A statement that fails with an I/O error rolls back the whole transaction, with or without a statement savepoint.
+* A write statement that is cancelled or abandoned while it waits, and a savepoint rollback that fails, roll back the whole transaction (docs/durability.md, "Operations left half done").
 * A single-row `INSERT` that runs without a statement savepoint (it has nothing after its first write that can fail, so none is needed) also rolls back the whole transaction on a storage fault (I/O, full, corrupt, out of memory, cannot open), before or after its first write. Ordinary failures (constraints, type errors) happen before any write and leave the transaction as it was.
 * A failed `COMMIT` with an I/O error rolls the transaction back; a `COMMIT` that fails with `SQLITE_BUSY` leaves it open to retry.
 * The error carries the I/O code and message (`SQLITE_IOERR_WRITE`, "disk I/O error"). Tests: `SingleRowInsertTests` (an injected write failure on the fault-injecting VFS at the first, third and ninth write of a transaction in rollback mode and the first and second in WAL mode, then `integrity_check`, the row count and a reopen).

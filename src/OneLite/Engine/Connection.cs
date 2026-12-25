@@ -987,6 +987,24 @@ public sealed partial class Connection : IDisposable, IAsyncDisposable
     /// <summary>The auto-vacuum mode (0 none, 1 full, 2 incremental) that the next VACUUM applies, or -1 for none chosen.</summary>
     internal int PendingAutoVacuum { get; set; } = -1;
 
+    /// <summary>
+    /// A statement was stopped while it waited: what the connection was in the middle of for it (a schema load, pages held for a change of roots)
+    /// is dropped, so that the next statement starts it over.
+    /// </summary>
+    internal void ForgetStoppedWork()
+    {
+        // a concurrent commit's replay holds pages: let them go while they are still the pages it pinned
+        _replayer?.Dispose();
+        _replayer = null;
+        _ctx?.AvPins.ReleaseAll(_ctx.Source);
+        if (_rs > 0)
+        {
+            ReaderDone();
+            _rs = 0;
+            _loader = null;
+        }
+    }
+
     internal void ReaderStarted() => _readers++;
 
     internal void ReaderDone()

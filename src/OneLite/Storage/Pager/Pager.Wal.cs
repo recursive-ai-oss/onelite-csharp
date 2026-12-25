@@ -1328,6 +1328,7 @@ public sealed partial class Pager
                     EndRekey(committed: true);
                     ResetWriteState();
                     _walCommitted = true;
+                    CommitCount++;
                     _wcStep = 6;
                     break;
                 }
