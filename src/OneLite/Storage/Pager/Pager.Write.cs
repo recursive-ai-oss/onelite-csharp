@@ -84,6 +84,11 @@ public sealed partial class Pager
     public PagerStatus BeginWrite(bool exclusive, bool noWait)
     {
         Guard();
+        if (_rollbackFailed)
+        {
+            return RefuseAfterFailedRollback();
+        }
+
         if (_state == TxState.None)
         {
             throw new OneLiteException(ResultCode.Misuse, Msg(ResultCode.Misuse), "BeginWrite outside a read transaction");
@@ -176,6 +181,8 @@ public sealed partial class Pager
         _jDurable = false;
         _jHasRecords = false;
         _pastCommitPoint = false;
+        _retireFailure = 0;
+        _journalUnreadable = false;
         _rollbackOnly = false;
         _dbModified = false;
         _dirty.Clear();
@@ -217,6 +224,11 @@ public sealed partial class Pager
     {
         ArgumentNullException.ThrowIfNull(frame);
         Guard();
+        if (_rollbackFailed)
+        {
+            return RefuseAfterFailedRollback();
+        }
+
         if (_state != TxState.Write)
         {
             throw new OneLiteException(ResultCode.Misuse, Msg(ResultCode.Misuse), "MakeWritable outside a write transaction");
@@ -795,6 +807,11 @@ public sealed partial class Pager
     public PagerStatus RollbackSavepoint(int level)
     {
         Guard();
+        if (_rollbackFailed)
+        {
+            return RefuseAfterFailedRollback();
+        }
+
         CheckLevel(level);
         Savepoint sp = _sps[level - 1];
         if (_rsIdx == 0)
@@ -884,6 +901,23 @@ public sealed partial class Pager
             return RollbackWal();
         }
 
+        if (_rollbackFailed && _jfile == null)
+        {
+            // there is nothing here to try again with: see EndRead
+            return PagerStatus.Ok;
+        }
+
+        PagerStatus result = RollbackJournaled();
+        if (result != PagerStatus.Pending)
+        {
+            _rollbackFailed = result == PagerStatus.Error;
+        }
+
+        return result;
+    }
+
+    private PagerStatus RollbackJournaled()
+    {
         for (; ; )
         {
             switch (_rbStep)
@@ -896,6 +930,11 @@ public sealed partial class Pager
                     _rbStep = _journalMode == JournalMode.Off || !(_dbModified || wasNew) ? 1 : _journalMode == JournalMode.Memory || wasNew ? 20 : 10;
                     break;
                 case 10:
+                    if (_jfile == null)
+                    {
+                        return Fail(ResultCode.IoErr, "the journal is no longer open");
+                    }
+
                     _pbFile = _jfile;
                     _ppStep = 0;
                     _rbStep = 11;
@@ -913,6 +952,7 @@ public sealed partial class Pager
                     _pbSegOff = 0;
                     if (!_pbHot)
                     {
+                        _journalUnreadable = true;
                         return Fail(ResultCode.Corrupt, "the journal that protects the changed database is unreadable");
                     }
 
@@ -1065,6 +1105,7 @@ public sealed partial class Pager
         _pbStep = 0;
         _pbSegOff = 0;
         _fjStep = 0;
+        _fjFallback = 0;
         _spStep = 0;
         if (_ajStep is 2 or 3 or 4)
         {

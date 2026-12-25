@@ -410,11 +410,17 @@ public sealed partial class Connection
             }
         }
 
-        MultiCommit.CommitSync(pagers, _pager);
-        foreach (AttachedDb a in Attached)
+        try
         {
-            a.EndReadQuiet();
+            MultiCommit.CommitSync(pagers, _pager);
         }
+        catch (OneLiteException e) when (e.Committed)
+        {
+            EndAttachedReads();
+            throw;
+        }
+
+        EndAttachedReads();
     }
 
     /// <summary>Rolls back and releases the attached databases.</summary>

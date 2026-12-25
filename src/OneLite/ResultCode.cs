@@ -159,6 +159,9 @@ public class OneLiteException : Exception
         ExtendedCode = extendedCode;
     }
 
+    // a COMMIT that failed only after its changes were in the file for good
+    internal bool Committed { get; set; }
+
     /// <summary>Creates the exception with a detail line and an underlying exception.</summary>
     /// <param name="extendedCode">The extended result code (or a primary code).</param>
     /// <param name="message">The message, identical to the reference library's for this code.</param>

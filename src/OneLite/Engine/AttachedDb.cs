@@ -84,7 +84,7 @@ internal sealed class AttachedDb : IDisposable
     /// <summary>Ends a read-only transaction; one that has changes stays until it commits or rolls back.</summary>
     internal void EndReadQuiet()
     {
-        if (Pager.InTransaction && !Pager.InWriteTransaction)
+        if (Pager.InTransaction && (!Pager.InWriteTransaction || Pager.RollbackFailed))
         {
             try
             {
@@ -101,7 +101,14 @@ internal sealed class AttachedDb : IDisposable
     {
         if (Pager.InWriteTransaction)
         {
-            _engine.Rollback();
+            try
+            {
+                _engine.Rollback();
+            }
+            catch (OneLiteException)
+            {
+                // The other databases must still be rolled back; this one is restored from its journal before it is read again.
+            }
         }
 
         EndReadQuiet();

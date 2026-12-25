@@ -477,6 +477,42 @@ public sealed partial class Pager : IDisposable, IAsyncDisposable
         }
     }
 
+    // A rollback that failed, or a journal that could be neither retired nor deleted, leaves the file and the cache half way. Nothing is read
+    // or written from then on. Ending the read transaction forgets the transaction and drops the locks, so that the next read finds the journal
+    // and plays it back (atomiccommit §4). With no journal on disk (journal_mode=MEMORY or OFF) or one that cannot be read, the pager stays so.
+    private bool _rollbackFailed;
+    private bool _journalUnreadable;
+
+    /// <summary>True after a rollback failed: only <see cref="Rollback"/> (a retry) and <see cref="EndRead"/> do anything.</summary>
+    internal bool RollbackFailed => _rollbackFailed;
+
+    private bool CanRecoverFromJournal => !_journalUnreadable && _journalMode is not (JournalMode.Memory or JournalMode.Off);
+
+    private PagerStatus RefuseAfterFailedRollback() => Fail(
+        ResultCode.IoErr,
+        CanRecoverFromJournal
+            ? "an earlier rollback failed; the database is restored once every statement of this transaction has ended"
+            : "an earlier rollback failed and there is no journal to restore the database from; close it");
+
+    private void AbandonWriteState()
+    {
+        _jfile?.Dispose();
+        _jfile = null;
+        _dbSize = _origSize;
+        _largestRoot = _largestRootAtBegin;
+        _autoVacuum = _autoVacuumAtBegin;
+        _incremental = _incrementalAtBegin;
+        _dbModified = false;
+        EndRekey(committed: false);
+        DropAllFrames();
+        ResetWriteState();
+        ClearProgress();
+        _cmNothing = false;
+        _hasHeader = false;
+        _rollbackFailed = false;
+        _state = TxState.Read;
+    }
+
     private PagerStatus RefuseCommit() =>
         Fail(ResultCode.Error, "an earlier operation of this transaction was stopped half way; it can only be rolled back");
 

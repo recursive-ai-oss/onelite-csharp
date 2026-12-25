@@ -952,7 +952,7 @@ public sealed partial class Connection : IDisposable, IAsyncDisposable
                 _ctx = _engine.Context;
             }
         }
-        else if (s == PagerStatus.Error)
+        else if (s == PagerStatus.Error && !(_pager.RollbackFailed && _readers > 0))
         {
             try
             {

@@ -21,6 +21,7 @@ What the pager writes, in what order, and what a crash at each point leaves behi
 
 * A statement that was changing the database, or ending a transaction, and is stopped while it waits for storage (cancelled, `Abandon`, `Reset`, `Dispose`) rolls back the whole transaction, and nothing the statement was in the middle of is used again: its machine and cursors are dropped, and the pager, the auto-vacuum relocation and a schema load start over. Once the commit point is passed it is too late: the statement reports success. A rollback and the last step of a commit cannot be stopped; `Reset` and `Dispose` finish them first.
 * A `ROLLBACK TO` or statement rollback that fails rolls back the whole transaction.
+* A full rollback that fails, or a journal that can be neither retired nor deleted, leaves the file to recovery: the pager refuses every read and write until the transaction's last statement ends, then drops its cache and locks, and the next read plays the journal back (docs/pager.md, "I/O errors").
 * The pager refuses to commit a transaction in which a commit, a vacuum or a savepoint rollback stopped half way.
 
 ## Commit sequences (observed, one-row update, 4096-byte pages)

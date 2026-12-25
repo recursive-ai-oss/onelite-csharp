@@ -69,6 +69,11 @@ public sealed partial class Pager
     private PagerStatus GetCore(uint pageNumber, GetOptions flags, out PageFrame? frame)
     {
         frame = null;
+        if (_rollbackFailed)
+        {
+            return RefuseAfterFailedRollback();
+        }
+
         if (_getFrame != null && _getFrame.PageNumber != pageNumber)
         {
             // A read for another page was started and has completed, but the caller repeats a longer sequence of calls (a reserve chain

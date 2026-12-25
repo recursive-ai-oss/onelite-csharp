@@ -1,3 +1,4 @@
+using System.Linq;
 using RecursiveAI.OneLite.Storage.Vfs;
 
 namespace RecursiveAI.OneLite.Storage.Pager;
@@ -180,30 +181,11 @@ public static class MultiCommit
                     }
                 }
 
-                foreach (Pager p in pagers)
-                {
-                    if (!p.IsEphemeral)
-                    {
-                        p.CommitSync();
-                    }
-                }
-
-                foreach (Pager p in pagers)
-                {
-                    if (p.IsEphemeral)
-                    {
-                        p.CommitSync();
-                    }
-                }
-
+                CommitEach([.. pagers.Where(static p => !p.IsEphemeral), .. pagers.Where(static p => p.IsEphemeral)]);
                 return;
             }
 
-            foreach (Pager p in pagers)
-            {
-                p.CommitSync();
-            }
-
+            CommitEach(pagers);
             return;
         }
 
@@ -248,6 +230,27 @@ public static class MultiCommit
             {
                 p.CommitSync();
             }
+        }
+    }
+
+    private static void CommitEach(IEnumerable<Pager> pagers)
+    {
+        OneLiteException? late = null;
+        foreach (Pager p in pagers)
+        {
+            try
+            {
+                p.CommitSync();
+            }
+            catch (OneLiteException e) when (e.Committed)
+            {
+                late = e;
+            }
+        }
+
+        if (late is not null)
+        {
+            throw late;
         }
     }
 

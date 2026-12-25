@@ -54,6 +54,11 @@ public sealed partial class Pager
     public PagerStatus BeginRead()
     {
         Guard();
+        if (_rollbackFailed)
+        {
+            return RefuseAfterFailedRollback();
+        }
+
         if (_state != TxState.None)
         {
             return PagerStatus.Ok;
@@ -65,6 +70,18 @@ public sealed partial class Pager
             {
                 case 0:
                 {
+                    // A recovery that failed may have left this connection's own RESERVED or EXCLUSIVE lock behind, and with it the journal would
+                    // look as if a writer still owned it: the half-restored database would be read as it is.
+                    if (_wal == null && _lock > LockLevel.Shared)
+                    {
+                        if (!Io(ResumeState.HotJournalRelease, new IoRequest { Kind = IoKind.Unlock, File = _dbFile, Arg = (int)LockLevel.None }))
+                        {
+                            return PagerStatus.Pending;
+                        }
+
+                        _lock = LockLevel.None;
+                    }
+
                     PagerStatus s = TakeLock(LockLevel.Shared);
                     if (s != PagerStatus.Ok)
                     {
@@ -472,6 +489,17 @@ public sealed partial class Pager
     public PagerStatus EndRead()
     {
         Guard();
+        if (_rollbackFailed && _state == TxState.Write)
+        {
+            if (!CanRecoverFromJournal)
+            {
+                // Nothing can restore the file: the locks stay, so that nobody reads it, until the database is closed.
+                return PagerStatus.Ok;
+            }
+
+            AbandonWriteState();
+        }
+
         if (_state == TxState.Write)
         {
             throw new OneLiteException(ResultCode.Misuse, Msg(ResultCode.Misuse), "commit or roll back before ending the read transaction");
@@ -838,13 +866,38 @@ public sealed partial class Pager
         // zeroed header would be the only sign of the commit, and the name at the end of a stale journal could not be told from old data.
         JournalMode mode = _journalMode == JournalMode.Persist && hasSuperJournal ? JournalMode.Truncate
             : _journalMode is JournalMode.Truncate or JournalMode.Persist ? _journalMode : JournalMode.Delete;
-        if (file == null && mode != JournalMode.Delete)
+        if (file == null && mode != JournalMode.Delete && _fjFallback == 0)
         {
             return PagerStatus.Ok;
         }
 
         for (; ; )
         {
+            if (_fjFallback != 0)
+            {
+                // The journal could not be truncated or zeroed, or that could not be synced. Deleting it ends it just as well and, with the
+                // directory synced, for good: the next transaction must never write over a journal that a power cut could bring back.
+                file?.Dispose();
+                file = null;
+                _fjStep = 2; // the callers come back while a step is set, although the file is closed
+                if (!Io(ResumeState.FinalizeDelete, new IoRequest { Kind = IoKind.Delete, Path = _journalPath, Arg = 1 }))
+                {
+                    return PagerStatus.Pending;
+                }
+
+                int failed = _fjFallback;
+                _fjFallback = 0;
+                _fjStep = 0;
+                if (_comp.Status != 0 && _comp.Status != ResultCode.IoErrDeleteNoEnt)
+                {
+                    return FailIo(failed, _fjFailure);
+                }
+
+                _ioFailure = null;
+                _retireFailure = failed;
+                return PagerStatus.Ok;
+            }
+
             switch (mode)
             {
                 case JournalMode.Delete:
@@ -878,7 +931,9 @@ public sealed partial class Pager
                         if (_comp.Status != 0)
                         {
                             _fjStep = 0;
-                            return FailIo(_comp.Status, "truncating the journal failed");
+                            _fjFallback = _comp.Status;
+                            _fjFailure = "truncating the journal failed";
+                            continue;
                         }
 
                         _fjStep = 1;
@@ -894,7 +949,9 @@ public sealed partial class Pager
                         if (_comp.Status != 0)
                         {
                             _fjStep = 0;
-                            return FailIo(_comp.Status, "syncing the journal failed");
+                            _fjFallback = _comp.Status;
+                            _fjFailure = "syncing the journal failed";
+                            continue;
                         }
                     }
 
@@ -914,7 +971,9 @@ public sealed partial class Pager
                         if (_comp.Status != 0)
                         {
                             _fjStep = 0;
-                            return FailIo(_comp.Status, "clearing the journal header failed");
+                            _fjFallback = _comp.Status;
+                            _fjFailure = "clearing the journal header failed";
+                            continue;
                         }
 
                         _fjStep = 1;
@@ -930,7 +989,9 @@ public sealed partial class Pager
                         if (_comp.Status != 0)
                         {
                             _fjStep = 0;
-                            return FailIo(_comp.Status, "syncing the journal failed");
+                            _fjFallback = _comp.Status;
+                            _fjFailure = "syncing the journal failed";
+                            continue;
                         }
                     }
 
@@ -943,4 +1004,11 @@ public sealed partial class Pager
     }
 
     private byte[]? _zeroHeader;
+
+    // retiring the journal: the status of the call that failed while the journal is deleted instead, and what to say about it
+    private int _fjFallback;
+    private string _fjFailure = "";
+
+    // set when the journal had to be deleted because it could not be retired the usual way; a COMMIT reports it
+    private int _retireFailure;
 }

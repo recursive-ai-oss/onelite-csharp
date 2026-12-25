@@ -19,6 +19,7 @@ public sealed partial class Pager
     private int _cmPhase;
     private int _cmWrite;
     private int _cmFinish;
+    private int _cmRetired;
     private int _wIdx;
     private bool _cmNothing;
     private uint _cmNewCounter;
@@ -40,6 +41,11 @@ public sealed partial class Pager
     public PagerStatus Commit()
     {
         Guard();
+        if (_rollbackFailed)
+        {
+            return RefuseAfterFailedRollback();
+        }
+
         if (_state != TxState.Write && _ccStep == 0)
         {
             return PagerStatus.Ok;
@@ -96,6 +102,11 @@ public sealed partial class Pager
     public PagerStatus PrepareCommit(string? superJournal)
     {
         Guard();
+        if (_rollbackFailed)
+        {
+            return RefuseAfterFailedRollback();
+        }
+
         if (_wal != null)
         {
             // A WAL commit is one append of frames; the commit point is the wal-index update inside it (wal), so the other phases are empty.
@@ -110,6 +121,11 @@ public sealed partial class Pager
     public PagerStatus WriteDatabase()
     {
         Guard();
+        if (_rollbackFailed)
+        {
+            return RefuseAfterFailedRollback();
+        }
+
         return _state == TxState.Write && _wal == null ? CommitWrite() : PagerStatus.Ok;
     }
 
@@ -124,6 +140,11 @@ public sealed partial class Pager
     public PagerStatus FinishCommit()
     {
         Guard();
+        if (_rollbackFailed)
+        {
+            return RefuseAfterFailedRollback();
+        }
+
         if (_state != TxState.Write || _wal != null)
         {
             return PagerStatus.Ok;
@@ -421,10 +442,13 @@ public sealed partial class Pager
                         }
                         else if (s != PagerStatus.Ok)
                         {
+                            // whether the journal still stands is unknown: the next reader looks
+                            _rollbackFailed = s == PagerStatus.Error;
                             return s;
                         }
                     }
 
+                    _cmRetired = _pastCommitPoint ? 0 : _retireFailure;
                     if (!_cmNothing)
                     {
                         foreach (PageFrame f in _dirty)
@@ -456,6 +480,15 @@ public sealed partial class Pager
 
                     _cmFinish = 0;
                     _state = TxState.Read;
+                    if (_cmRetired != 0)
+                    {
+                        // As the reference, COMMIT reports the I/O error although the changes are in the file and stay there.
+                        PagerStatus failed = Fail(_cmRetired, "the transaction is committed: " + _fjFailure + ", so the journal was deleted instead");
+                        _cmRetired = 0;
+                        _error!.Committed = true;
+                        return failed;
+                    }
+
                     return PagerStatus.Ok;
             }
         }

@@ -850,9 +850,12 @@ internal sealed partial class Machine
                     {
                         Error = multiError ?? pg.Error;
                         _fwError = true;
-                        _fwWhole = true;
-                        _fw = 4;
-                        break;
+                        if (Error is not OneLiteException { Committed: true })
+                        {
+                            _fwWhole = true;
+                            _fw = 4;
+                            break;
+                        }
                     }
 
                     _hookAsked = false;
@@ -1153,7 +1156,12 @@ internal sealed partial class Machine
                         return RunResult.Pending;
                     }
 
-                    if (s == PagerStatus.Error)
+                    if (s == PagerStatus.Error && (multiError ?? pg.Error) is OneLiteException { Committed: true } late)
+                    {
+                        // the changes are in the file: finish as a commit, then report the error
+                        _hookErr = late;
+                    }
+                    else if (s == PagerStatus.Error)
                     {
                         // The commit failed; nothing was committed. The transaction stays open so the caller can roll back or retry (SQLITE_BUSY).
                         Error = multiError ?? pg.Error;
@@ -1222,6 +1230,12 @@ internal sealed partial class Machine
                     if (s == PagerStatus.Pending)
                     {
                         return RunResult.Pending;
+                    }
+
+                    if (s == PagerStatus.Error)
+                    {
+                        // The transaction is over all the same: the pager restores the file from its journal before it reads it again.
+                        _hookErr ??= pg.Error;
                     }
 
                     _conn.Temp?.Rollback();

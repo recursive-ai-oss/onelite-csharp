@@ -9,6 +9,9 @@ internal sealed class HookVfs(IVfs inner) : VfsBase
 {
     public Action<FaultCall>? Before { get; set; }
 
+    /// <summary>Also tells about the calls on files that are not journals.</summary>
+    public bool Database { get; set; }
+
     public override string Name => "hook(" + inner.Name + ")";
 
     public override VfsCaps Caps => inner.Caps;
@@ -22,13 +25,21 @@ internal sealed class HookVfs(IVfs inner) : VfsBase
 
     public override bool Access(string path, AccessMode mode) => inner.Access(path, mode);
 
-    public override void Delete(string path, bool syncDirectory) => inner.Delete(path, syncDirectory);
+    public override void Delete(string path, bool syncDirectory)
+    {
+        if (path.EndsWith("-journal", StringComparison.Ordinal) != Database)
+        {
+            Before?.Invoke(FaultCall.Delete);
+        }
+
+        inner.Delete(path, syncDirectory);
+    }
 
     private sealed class File(HookVfs vfs, IVfsFile file, bool journal) : VfsFileBase
     {
         private void Tell(FaultCall call)
         {
-            if (journal)
+            if (journal != vfs.Database)
             {
                 vfs.Before?.Invoke(call);
             }
