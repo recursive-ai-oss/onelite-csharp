@@ -410,11 +410,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
     /// <summary>Drops the outstanding request without completing it, then resets the statement.</summary>
     public void Abandon()
     {
-        if (_pending)
-        {
-            _conn.Pager.Abandon();
-            _pending = false;
-        }
+        AbandonPending();
 
         Reset();
     }
@@ -455,6 +451,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
     /// <exception cref="OperationCanceledException">The token was cancelled while the statement waited for I/O.</exception>
     public ValueTask<bool> StepAsync(CancellationToken ct = default)
     {
+        long commits = _conn.Pager.CommitCount;
         switch (Advance())
         {
             case StepStatus.Row:
@@ -462,13 +459,13 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             case StepStatus.Done:
                 return new ValueTask<bool>(false);
             case StepStatus.Pending:
-                return StepAsyncPending(ct);
+                return StepAsyncPending(commits, ct);
             default:
                 return ValueTask.FromException<bool>(_error!);
         }
     }
 
-    private async ValueTask<bool> StepAsyncPending(CancellationToken ct)
+    private async ValueTask<bool> StepAsyncPending(long commits, CancellationToken ct)
     {
         for (; ; )
         {
@@ -476,14 +473,15 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             {
                 await _conn.Pager.ExecuteAsync(ct).ConfigureAwait(false);
             }
+            catch (OperationCanceledException) when (_conn.Pager.CommitCount != commits)
+            {
+                // Too late to cancel: the commit has happened. Finish without the token and report what was done.
+                ct = CancellationToken.None;
+                continue;
+            }
             catch (OperationCanceledException)
             {
-                if (_pending)
-                {
-                    _conn.Pager.Abandon();
-                    _pending = false;
-                }
-
+                AbandonPending();
                 await ResetAsync().ConfigureAwait(false);
 
                 // Cancelled while the read transaction was half begun (the lock taken, page 1 not read): no statement holds it yet, so end it here.
@@ -514,11 +512,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
     public void Reset()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_pending)
-        {
-            _conn.Pager.Abandon();
-            _pending = false;
-        }
+        AbandonPending();
 
         ReleaseBlocked();
         if (_machine.Writing)
@@ -545,6 +539,17 @@ public sealed class Statement : IDisposable, IAsyncDisposable
         _machine = new Machine(_conn, p, _vars) { _owner = this };
     }
 
+    // Drops the outstanding request; a write it belongs to is then rolled back, not finished.
+    private void AbandonPending()
+    {
+        if (_pending)
+        {
+            _conn.Pager.Abandon();
+            _pending = false;
+            _machine.Interrupt();
+        }
+    }
+
     internal void AbortForRollback(bool keepReads = false) => _machine.Abort(keepReads);
 
     /// <summary>
@@ -555,11 +560,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
     public async ValueTask ResetAsync()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_pending)
-        {
-            _conn.Pager.Abandon();
-            _pending = false;
-        }
+        AbandonPending();
 
         ReleaseBlocked();
         if (_machine.Writing)
@@ -587,11 +588,7 @@ public sealed class Statement : IDisposable, IAsyncDisposable
             return;
         }
 
-        if (_pending)
-        {
-            _conn.Pager.Abandon();
-            _pending = false;
-        }
+        AbandonPending();
 
         ReleaseBlocked();
         if (_machine.Writing)

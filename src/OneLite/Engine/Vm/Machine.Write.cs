@@ -63,6 +63,32 @@ internal sealed partial class Machine
     private readonly RecordView _wview = new();
     private byte[]? _tmpOwn;
 
+    private long _commitsAtStart;
+
+    /// <summary>
+    /// The statement was stopped from outside while a request was outstanding (a cancelled step, or Reset). Unless it has committed, its
+    /// cleanup then rolls the transaction back, as sqlite3_interrupt does for a write.
+    /// </summary>
+    internal void Interrupt()
+    {
+        if (!_writing || _conn.Pager.CommitCount != _commitsAtStart)
+        {
+            return;
+        }
+
+        if (!_fwError)
+        {
+            _fw = 0;
+            _fwReloading = false;
+            _fwReloaded = false;
+        }
+
+        Error = new OneLiteException(ResultCode.Interrupt, "interrupted");
+        _errAction = ErrorAction.Rollback;
+        _failed = true;
+        _cleanupFailed = true;
+    }
+
     /// <summary>True while the statement has changes the connection must still commit, roll back or release.</summary>
     internal bool Writing => _writing;
 
@@ -567,6 +593,7 @@ internal sealed partial class Machine
         if (!_writing)
         {
             _writing = true;
+            _commitsAtStart = _conn.Pager.CommitCount;
             // A statement inside a transaction is a savepoint of its own, so that a constraint failure undoes just this statement (lang_conflict ABORT).
             _noStmtSp = !_conn.AutoCommit && _conn.ConcTx is null && _conn.Attached.Count == 0 && _prog.NoStatementSavepoint;
             _stmtDirty = false;

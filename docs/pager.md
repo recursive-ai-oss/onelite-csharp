@@ -82,6 +82,10 @@ In a full auto-vacuum database (auto-vacuum on, incremental flag off) the file h
 
 A free leaf below the final size that nothing moved into, or a page the pointer map calls free that is not on the freelist, is `SQLITE_CORRUPT`. Crash safety is the ordinary commit's: everything cut off is in the journal, and a rolled-back free leaf's content is not restored (the format leaves it open). `PRAGMA incremental_vacuum(N)` runs the same machinery in the middle of a write transaction (`Pager.IncrementalVacuumStep`): it frees `min(N, free)` pages, so the final size is computed with the free pages that stay counted in; the pages below the final size that nothing moved into are rewritten as a fresh freelist (trunk, its leaves, next trunk, ...), and the header gets the new trunk and count. A call with nothing free, or in a database that is not in incremental mode, does nothing.
 
+## Spilling and the journal
+
+The database file is written only after the journal has been synced: the first spill of a transaction syncs it even when the page chosen was not journaled, and a page read again after eviction still waits for a sync while its record is not durable. A rollback with no durable journal cuts the file back to its size at the start of the transaction.
+
 ## Giving memory back
 
 `cache_size` is a soft limit: pinned pages, dirty pages that cannot be spilled and the frames a reserve call sets aside grow the cache past it. It is brought back:

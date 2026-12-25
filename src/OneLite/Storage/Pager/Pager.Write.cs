@@ -26,6 +26,12 @@ public sealed partial class Pager
     private int _jSector;
     private bool _jNeedNewSegment = true;
     private bool _jUnsynced;
+
+    // The journal has been made durable at least once in this transaction. Until then the database file is not written.
+    private bool _jDurable;
+
+    // Pages whose journal record is not durable yet. A frame read again after being evicted needs the sync as much as the first one did.
+    private readonly PageBitmap _jPending = new();
     private bool _jDirSynced;
     private bool _jTrailerDone;
     private long _jStaleEnd;
@@ -130,6 +136,8 @@ public sealed partial class Pager
         _jSegCount = 0;
         _jNeedNewSegment = true;
         _jUnsynced = false;
+        _jDurable = false;
+        _jPending.Clear();
         _jDirSynced = false;
         _jTrailerDone = false;
         _dbModified = false;
@@ -332,6 +340,7 @@ public sealed partial class Pager
                     _jSegCount++;
                     _jUnsynced = true;
                     frame.NeedSync = true;
+                    _jPending.Set(frame.PageNumber);
                     _jBits.Set(frame.PageNumber);
                     _ajStep = 0;
                     return PagerStatus.Ok;
@@ -619,6 +628,8 @@ public sealed partial class Pager
                 default:
                     _sjStep = 0;
                     _jUnsynced = false;
+                    _jDurable = true;
+                    _jPending.Clear();
                     foreach (PageFrame d in _dirty)
                     {
                         d.NeedSync = false;
@@ -804,11 +815,11 @@ public sealed partial class Pager
             switch (_rbStep)
             {
                 case 0:
-                    // A database that had no pages when this transaction began (_origSize is 0 only for a file of no bytes, read under the SHARED
-                    // lock that has been held since, so nobody else can have written it) has nothing to restore: whatever a spill or a failed
-                    // commit wrote is cut off again. EXCLUSIVE covers a write that failed part way.
-                    bool wasNew = _origSize == 0 && (_dbModified || _lock == LockLevel.Exclusive);
-                    _rbStep = _journalMode == JournalMode.Off || !(_dbModified || wasNew) ? 1 : _journalMode == JournalMode.Memory || wasNew ? 20 : 10;
+                    // With no durable journal no page that had content to keep has been written: nothing to restore, only what a spill or a failed
+                    // commit added to the file to cut off. The same holds for a database that had no pages when the transaction began (_origSize
+                    // is 0 only for a file of no bytes, read under the SHARED lock held since); EXCLUSIVE then covers a write that failed part way.
+                    bool nothingToRestore = (_dbModified && !_jDurable) || (_origSize == 0 && (_dbModified || _lock == LockLevel.Exclusive));
+                    _rbStep = _journalMode == JournalMode.Off || !(_dbModified || nothingToRestore) ? 1 : _journalMode == JournalMode.Memory || nothingToRestore ? 20 : 10;
                     break;
                 case 10:
                     _pbFile = _jfile;

@@ -6,7 +6,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- With a very small `cache_size`, deleting or replacing a value stored on many overflow pages could fail with "database disk image is malformed" although the file was sound.
+- Deleting, updating or replacing a row with a value on overflow pages could fail with "database disk image is malformed", with the default settings too. The file was sound and nothing was lost.
+- A transaction larger than the page cache could write to the database before its rollback journal was synced. In DELETE, TRUNCATE and PERSIST mode this showed as "bad parameter or other API misuse" with the transaction rolled back; a page freed and reused in the same transaction could also be left unrestored by ROLLBACK or after a crash.
+- Cancelling an asynchronous write, or resetting a statement while its I/O was outstanding, could commit part of the statement. It now rolls the transaction back, and once the commit has happened the cancellation is ignored and the statement reports success.
 - A process killed during the first commit to a new database no longer leaves a half-written file: the commit is journaled, recovery empties the file, and the journal a killed `sqlite3` leaves at that point is recovered too.
 - A failed or rolled-back first write to a new database reports the I/O or "database or disk is full" error and leaves the file empty, instead of throwing `NullReferenceException` or leaving part of a database.
 - Browser database import rejects an image with fewer pages than its header records, and a failed import leaves an empty file instead of part of a database.

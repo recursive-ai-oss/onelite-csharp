@@ -513,6 +513,12 @@ internal sealed partial class Machine
             return FinishCleanup(true);
         }
 
+        // An abort that arrives while the commit is already under way is too late: the statement reports what happens to its changes.
+        if (_aborted && _writing && _fw != 0 && !_fwError)
+        {
+            _aborted = false;
+        }
+
         if (_aborted)
         {
             _aborted = false;

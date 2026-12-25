@@ -5,6 +5,9 @@ namespace RecursiveAI.OneLite.Storage.Pager;
 
 public sealed partial class Pager
 {
+    /// <summary>Commits that have passed their commit point. A cancelled statement uses it to tell whether it is too late to undo.</summary>
+    internal long CommitCount { get; private set; }
+
     private int _cmStep;
     private int _cmPhase;
     private int _cmWrite;
@@ -404,6 +407,7 @@ public sealed partial class Pager
                         }
 
                         _changeCounter = _cmNewCounter;
+                        CommitCount++;
                         _hasHeader = true;
                         _origSize = _dbSize;
                         EndRekey(committed: true);

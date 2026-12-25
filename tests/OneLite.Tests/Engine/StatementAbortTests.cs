@@ -42,8 +42,11 @@ public sealed class StatementAbortTests : IDisposable
         using var db = Database.Open(path, new DatabaseOptions { CacheSize = -8, YieldEvery = 1 });
         using Connection conn = db.Connect();
         Exec(conn, "create table t(a integer primary key, b blob)");
-        Exec(conn, "insert into t select value, zeroblob(300) from generate_series(1, 50)");
-        using Statement st = conn.Prepare("insert into t select value + 1000, zeroblob(3000) from generate_series(1, 400)");
+        Exec(conn, "insert into t select value, zeroblob(300) from generate_series(1, 2000)");
+        // Rewriting every row journals far more pages than the journal buffer holds, so the journal is flushed while the statement runs.
+        using Statement st = conn.Prepare(stopAfter == ResumeState.JournalFlush
+            ? "update t set b = zeroblob(301)"
+            : "insert into t select value + 10000, zeroblob(3000) from generate_series(1, 400)");
         bool aborted = false;
         var phases = new List<ResumeState>();
         StepStatus s;
@@ -69,6 +72,36 @@ public sealed class StatementAbortTests : IDisposable
         Assert.True(aborted, trace);
         Assert.True(s == StepStatus.Error, s + " " + st.Error?.Message + " " + trace);
         Assert.NotEqual("InvalidOperationException", st.Error!.GetType().Name);
-        Assert.Equal(50, Count(conn, "select count(*) from t"));
+        Assert.Equal(2000, Count(conn, "select count(*) from t"));
+        Assert.Equal(600000, Count(conn, "select total(length(b)) from t"));
+    }
+
+    // Once the commit is under way an abort is too late: the statement must not report a failure for changes that are kept.
+    [Theory]
+    [InlineData(ResumeState.JournalSync1)]
+    [InlineData(ResumeState.CommitWriteDb)]
+    public void AnAbortDuringTheCommitIsTooLate(ResumeState stopAfter)
+    {
+        using var db = Database.Open(Path.Combine(_dir, "c" + stopAfter + ".db"), new DatabaseOptions { YieldEvery = 1 });
+        using Connection conn = db.Connect();
+        Exec(conn, "create table t(a integer primary key, b blob)");
+        Exec(conn, "insert into t values(1, 'a')");
+        using Statement st = conn.Prepare("insert into t values(2, 'b')");
+        bool aborted = false;
+        StepStatus s;
+        while ((s = st.Advance()) == StepStatus.Pending)
+        {
+            ResumeState phase = st.PendingIo.Phase;
+            conn.Pager.ExecuteSync();
+            if (!aborted && phase == stopAfter)
+            {
+                aborted = true;
+                st.AbortForRollback();
+            }
+        }
+
+        Assert.True(aborted);
+        Assert.Equal(StepStatus.Done, s);
+        Assert.Equal(2, Count(conn, "select count(*) from t"));
     }
 }

@@ -56,6 +56,8 @@ public sealed class TreeEraser
     private bool _started;
     private uint _ovfNext;
     private int _ovfLeft;
+    private bool _nextRead;
+    private uint _next;
     private long _visited;
     private bool _keepRoot;
     private bool _moveDone;
@@ -186,6 +188,7 @@ public sealed class TreeEraser
                                 }
 
                                 _ovfNext = ci.Overflow;
+                                _nextRead = false;
                                 _ovfLeft = (int)((ci.PayloadSize - ci.Local + _ctx.Usable - 5) / (_ctx.Usable - 4));
                             }
                             else
@@ -202,14 +205,20 @@ public sealed class TreeEraser
                                 throw OneLiteException.Corrupt(page.Number, "overflow chain ends early");
                             }
 
-                            s = Get(_ovfNext, out PageHandle? op);
-                            if (s != BtStatus.Ok)
+                            // Read, then reserve, then free. Each request can suspend and the step repeats, so what was read is kept.
+                            if (!_nextRead)
                             {
-                                return s;
+                                s = Get(_ovfNext, out PageHandle? op);
+                                if (s != BtStatus.Ok)
+                                {
+                                    return s;
+                                }
+
+                                _next = Pg.U32(op!.Data, 0);
+                                _src.Release(op);
+                                _nextRead = true;
                             }
 
-                            uint next = Pg.U32(op!.Data, 0);
-                            _src.Release(op);
                             s = _src.ReservePtrmap(_ovfNext);
                             if (s != BtStatus.Ok)
                             {
@@ -224,7 +233,8 @@ public sealed class TreeEraser
                             }
 
                             _src.Free(_ovfNext);
-                            _ovfNext = next;
+                            _ovfNext = _next;
+                            _nextRead = false;
                             _ovfLeft--;
                         }
 

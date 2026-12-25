@@ -167,7 +167,7 @@ public sealed partial class Pager
         _getFrame = null;
         f.Pins = 1;
         f.Dirty = false;
-        f.NeedSync = false;
+        f.NeedSync = _jUnsynced && _jPending.Get(f.PageNumber);
         f.Referenced = true;
         f.SavedLevel = 0;
         _cache[f.PageNumber] = f;
@@ -397,8 +397,8 @@ public sealed partial class Pager
 
                     if (_spFrame != null)
                     {
-                        // a new database's journal must be durable before its first page is written
-                        _spStep = JournalsNewDatabase && (_jfile == null || _jUnsynced) ? 1 : 2;
+                        // the journal must be durable, and so hot, before the first page of the database is written
+                        _spStep = !_jDurable && _journalMode is JournalMode.Delete or JournalMode.Truncate or JournalMode.Persist ? 1 : 2;
                         break;
                     }
 
