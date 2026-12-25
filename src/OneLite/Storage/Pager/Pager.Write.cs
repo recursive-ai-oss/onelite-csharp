@@ -1065,6 +1065,14 @@ public sealed partial class Pager
         _pbSegOff = 0;
         _fjStep = 0;
         _spStep = 0;
+        if (_ajStep is 2 or 3 or 4)
+        {
+            // An old journal was opened and not yet looked at to the end. Close it, so that the next record looks again: a super-journal name
+            // left at its end would be taken for this transaction's.
+            _jfile?.Dispose();
+            _jfile = null;
+        }
+
         _ajStep = 0;
         _sjStep = 0;
         _rbStep = 0;
