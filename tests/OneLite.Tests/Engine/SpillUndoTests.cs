@@ -23,6 +23,8 @@ public sealed class SpillUndoTests
     // seed 10 is one where ROLLBACK did not restore the rows before the journal was synced ahead of every overwrite
     private static readonly int[] Seeds = CrashHarness.Full ? [.. Enumerable.Range(1, 40)] : [1, 2, 10];
 
+    public static IEnumerable<object[]> SampledCases() => CrashHarness.Sample(Cases(), 5);
+
     public static IEnumerable<object[]> Cases()
     {
         foreach (Undo undo in Enum.GetValues<Undo>())
@@ -95,7 +97,7 @@ public sealed class SpillUndoTests
     }
 
     [Theory]
-    [MemberData(nameof(Cases))]
+    [MemberData(nameof(SampledCases))]
     public void TheRowsAreThoseOfTheWorkThatWasKept(Undo undo, JournalMode journal, int cache)
     {
         foreach (int seed in Seeds)

@@ -22,6 +22,9 @@ internal sealed class CrashHarness
     /// <summary>Runs every crash point, with more draws of what a power cut loses; otherwise the sweeps of a large <see cref="Stride"/> take a sample.</summary>
     public static bool Full { get; } = Environment.GetEnvironmentVariable("ONELITE_CRASH_FULL") == "1";
 
+    /// <summary>Every n-th case of a theory, unless the full depth is asked for. Choose n to share no factor with the sizes of the matrix.</summary>
+    public static IEnumerable<object[]> Sample(IEnumerable<object[]> cases, int n) => Full ? cases : cases.Where((_, i) => i % n == 0);
+
     public int PageSize { get; init; } = 4096;
 
     public int CacheSize { get; init; } = 10;

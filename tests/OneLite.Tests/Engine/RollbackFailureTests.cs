@@ -12,6 +12,8 @@ namespace RecursiveAI.OneLite.Tests.Engine;
 /// </summary>
 public sealed class RollbackFailureTests
 {
+    public static IEnumerable<object[]> SampledCases() => CrashHarness.Sample(Cases(), 5);
+
     public static IEnumerable<object[]> Cases()
     {
         foreach (JournalMode journal in new[] { JournalMode.Delete, JournalMode.Truncate, JournalMode.Persist })
@@ -32,7 +34,7 @@ public sealed class RollbackFailureTests
     private const string Next = "UPDATE r SET n = 7";
 
     [Theory]
-    [MemberData(nameof(Cases))]
+    [MemberData(nameof(SampledCases))]
     public void NothingIsBuiltOnAHalfRestoredFile(JournalMode journal, string end, bool database, bool lasting)
     {
         var h = new CrashHarness { Journal = journal, PageSize = 1024 };

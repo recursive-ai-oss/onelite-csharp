@@ -12,6 +12,8 @@ namespace RecursiveAI.OneLite.Tests.Engine;
 /// </summary>
 public sealed class JournalRetirementFailureTests
 {
+    public static IEnumerable<object[]> SampledCases() => CrashHarness.Sample(Cases(), 5);
+
     public static IEnumerable<object[]> Cases()
     {
         foreach (JournalMode journal in new[] { JournalMode.Delete, JournalMode.Truncate, JournalMode.Persist })
@@ -27,7 +29,7 @@ public sealed class JournalRetirementFailureTests
     }
 
     [Theory]
-    [MemberData(nameof(Cases))]
+    [MemberData(nameof(SampledCases))]
     public void TheFileStaysSoundWhenACallOnTheJournalFails(JournalMode journal, SynchronousMode sync, string end)
     {
         var h = new CrashHarness { Journal = journal, Sync = sync, PageSize = 1024, Stride = 11 };

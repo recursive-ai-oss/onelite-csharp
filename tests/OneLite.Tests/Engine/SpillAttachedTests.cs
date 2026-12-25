@@ -17,6 +17,8 @@ public sealed class SpillAttachedTests
         RefusedThenRollback,
     }
 
+    public static IEnumerable<object[]> SampledCases() => CrashHarness.Sample(Cases(), 5);
+
     public static IEnumerable<object[]> Cases()
     {
         foreach ((JournalMode main, JournalMode other) in new[] { (JournalMode.Delete, JournalMode.Delete), (JournalMode.Persist, JournalMode.Persist), (JournalMode.Delete, JournalMode.Persist), (JournalMode.Persist, JournalMode.Delete) })
@@ -32,7 +34,7 @@ public sealed class SpillAttachedTests
     }
 
     [Theory]
-    [MemberData(nameof(Cases))]
+    [MemberData(nameof(SampledCases))]
     public void EveryFileHoldsTheStateBeforeOrAfter(JournalMode main, JournalMode other, bool three, Finish finish)
     {
         bool refused = finish is Finish.RefusedThenCommit or Finish.RefusedThenRollback;

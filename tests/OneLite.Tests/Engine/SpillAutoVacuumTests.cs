@@ -6,6 +6,8 @@ namespace RecursiveAI.OneLite.Tests.Engine;
 /// <summary>Auto-vacuum transactions that outgrow the cache, with <c>incremental_vacuum</c> and savepoints inside, stopped after their storage calls.</summary>
 public sealed class SpillAutoVacuumTests
 {
+    public static IEnumerable<object[]> SampledCases() => CrashHarness.Sample(Cases(), 5);
+
     public static IEnumerable<object[]> Cases()
     {
         foreach (JournalMode journal in new[] { JournalMode.Delete, JournalMode.Truncate, JournalMode.Persist, JournalMode.Wal })
@@ -24,7 +26,7 @@ public sealed class SpillAutoVacuumTests
     }
 
     [Theory]
-    [MemberData(nameof(Cases))]
+    [MemberData(nameof(SampledCases))]
     public void TheFileHoldsTheStateBeforeOrAfter(int autoVacuum, JournalMode journal, string shape, bool rollback)
     {
         var h = new CrashHarness

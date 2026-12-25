@@ -23,6 +23,8 @@ public sealed class OldJournalCheckFaultTests
         SuperName,
     }
 
+    public static IEnumerable<object[]> SampledCases() => CrashHarness.Sample(Cases(), 5);
+
     public static IEnumerable<object[]> Cases()
     {
         foreach (JournalMode journal in new[] { JournalMode.Delete, JournalMode.Truncate, JournalMode.Persist })
@@ -86,7 +88,7 @@ public sealed class OldJournalCheckFaultTests
     }
 
     [Theory]
-    [MemberData(nameof(Cases))]
+    [MemberData(nameof(SampledCases))]
     public async Task TheCheckIsNotSkippedWhenTheWorkIsTriedAgain(JournalMode journal, Old old, FaultCall call, bool cancel, bool explicitTransaction)
     {
         var h = new CrashHarness { Journal = journal, PageSize = 1024, Stride = 5 };

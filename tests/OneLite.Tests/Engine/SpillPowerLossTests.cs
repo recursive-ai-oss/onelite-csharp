@@ -9,6 +9,8 @@ namespace RecursiveAI.OneLite.Tests.Engine;
 /// </summary>
 public sealed class SpillPowerLossTests
 {
+    public static IEnumerable<object[]> SampledCases() => CrashHarness.Sample(Cases(), 7);
+
     public static IEnumerable<object[]> Cases()
     {
         foreach (string shape in new[] { "attached", "vacuum-nested", "vacuum-full", "rollback", "rollback-to", "failed-statement" })
@@ -31,7 +33,7 @@ public sealed class SpillPowerLossTests
     }
 
     [Theory]
-    [MemberData(nameof(Cases))]
+    [MemberData(nameof(SampledCases))]
     public void TheFilesHoldTheStateBeforeOrAfter(string shape, JournalMode journal, SynchronousMode sync)
     {
         bool attached = shape == "attached";
