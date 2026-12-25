@@ -158,11 +158,16 @@ public sealed class OldJournalCheckFaultTests
 
             // a truncate is not a point where a statement can be cancelled
             Assert.True(error is not null || (cancel && call == FaultCall.Truncate), "the statement did not fail");
-            if (error is null && c.AutoCommit)
+            if (!explicitTransaction && c.AutoCommit)
             {
-                // a cancellation that came too late: the first statement is a commit of its own
+                // the first statement was a transaction of its own: committed, or rolled back with nothing of it kept (the header's change
+                // counter may still have moved)
                 alone = fault.OpCount;
                 between = h.Capture(disk);
+                if (error is not null)
+                {
+                    Assert.True(between.Rows == before.Rows, "the statement failed and its change is in the file");
+                }
             }
 
             if (c.AutoCommit)
