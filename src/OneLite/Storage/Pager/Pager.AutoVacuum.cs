@@ -223,6 +223,12 @@ public sealed partial class Pager
                     // Next page past the final size, from the end; the lock-byte page and free leaves are simply dropped.
                     while (_avLast > _avFinal && (_avLast == LockBytePage || IsFreeLeaf(_avLast)))
                     {
+                        // like a leaf taken for reuse: its content means nothing, so it has no record
+                        if (_avLast <= _origSize)
+                        {
+                            _jBits.Set(_avLast);
+                        }
+
                         _avLast--;
                     }
 

@@ -31,6 +31,7 @@ The engine's temporary files (the sorter's runs, see `engine.md`) use the same s
 * Lock waits are `Sleep` requests driven by `PagerOptions.Busy(retries)` (returns milliseconds to sleep, or negative to give up; the default gives up at once). A hot-journal recovery that cannot reach EXCLUSIVE drops SHARED, sleeps and starts over, so two recoverers cannot deadlock.
 * Commit is `PrepareCommit` (journal flushed/synced, EXCLUSIVE), `WriteDatabase` (dirty pages, truncate, sync), `FinishCommit` (retire the journal, the commit point); `Commit()` runs the three. The phases of spec §3.4 map onto them as 1-6, 7-9, 10-11.
 * Corruption: `OneLiteException.Message` is the reference text (`database disk image is malformed`, `file is not a database`); the page and what was wrong are in `Detail`.
+* A spill writes a page only once the journal that protects it is durable (docs/durability.md, "Cache spill").
 * A spill under a reader in rollback mode fails the statement with `SQLITE_BUSY` (observed on the reference shell); it does not grow the cache.
 * `DELETE` journal mode also syncs the directory after the unlink at `synchronous=FULL` (the reference does it only at EXTRA); see `durability.md`.
 

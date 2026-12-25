@@ -167,7 +167,6 @@ public sealed partial class Pager
         _getFrame = null;
         f.Pins = 1;
         f.Dirty = false;
-        f.NeedSync = false;
         f.Referenced = true;
         f.SavedLevel = 0;
         _cache[f.PageNumber] = f;
@@ -345,6 +344,38 @@ public sealed partial class Pager
         }
     }
 
+    // ---- the write-ahead rule of the rollback journal (atomiccommit §3.7) --------------------------------------------------------
+
+    private bool KeepsJournalFile => _wal == null && _journalMode is JournalMode.Delete or JournalMode.Truncate or JournalMode.Persist;
+
+    // True if the database file may be changed at this page now: the journal is durable, and the page either did not exist when the transaction
+    // began or needs no record that is still unsynced. (A free-list leaf has no record at all: its content means nothing.)
+    private bool MayOverwrite(uint pageNumber) =>
+        !KeepsJournalFile || (_jDurable && (pageNumber > _origSize || (_jBits.Get(pageNumber) && !_jPending.Get(pageNumber))));
+
+    // Every write of a page to the database file, other than putting the originals back, passes here.
+    [System.Diagnostics.Conditional("CHECKED")]
+    private void AssertMayOverwrite(uint pageNumber)
+    {
+        if (!MayOverwrite(pageNumber))
+        {
+            throw new InvalidOperationException($"page {pageNumber} would be written before the journal that protects it is durable (journal durable: {_jDurable}, original size {_origSize}, journaled: {_jBits.Get(pageNumber)}, unsynced: {_jPending.Get(pageNumber)})");
+        }
+    }
+
+    // Cutting the file short overwrites the pages that go.
+    [System.Diagnostics.Conditional("CHECKED")]
+    private void AssertMayTruncate(uint newSize)
+    {
+        for (uint p = newSize + 1; p <= Math.Min(PagesInFile(), _origSize); p++)
+        {
+            if (p != LockBytePage)
+            {
+                AssertMayOverwrite(p);
+            }
+        }
+    }
+
     // ---- spill (suspend-point notes: Spill.*) ------------------------------------------------------------------------------------
 
     /// <summary>
@@ -372,8 +403,8 @@ public sealed partial class Pager
             switch (_spStep)
             {
                 case 0:
-                    // Prefer a page whose journal record is already durable: one journal sync then covers many spills (atomiccommit §3.7 only
-                    // needs a page's own record synced before the page is overwritten).
+                    // Prefer a page that may be written already: one journal sync then covers many spills (atomiccommit §3.7 only needs a
+                    // page's own record synced, and the journal's header, before the page is overwritten).
                     _spFrame = null;
                     PageFrame? any = null;
                     foreach (PageFrame d in _dirty)
@@ -381,7 +412,7 @@ public sealed partial class Pager
                         if (d.Pins == 0)
                         {
                             any ??= d;
-                            if (!d.NeedSync)
+                            if (MayOverwrite(d.PageNumber))
                             {
                                 _spFrame = d;
                                 break;
@@ -397,8 +428,7 @@ public sealed partial class Pager
 
                     if (_spFrame != null)
                     {
-                        // a new database's journal must be durable before its first page is written
-                        _spStep = JournalsNewDatabase && (_jfile == null || _jUnsynced) ? 1 : 2;
+                        _spStep = 2;
                         break;
                     }
 
@@ -407,6 +437,17 @@ public sealed partial class Pager
                     break;
                 case 1:
                 {
+                    // A journal is hot only with a record in it (or, for a new database, an original size of zero). A transaction that so far
+                    // only added pages has none, so page 1 goes in: playback then cuts the file back to its old size.
+                    if (KeepsJournalFile && !_jHasRecords && _origSize != 0)
+                    {
+                        PagerStatus j = JournalPageOne();
+                        if (j != PagerStatus.Ok)
+                        {
+                            return j;
+                        }
+                    }
+
                     PagerStatus s = SyncJournal(superName: null);
                     if (s != PagerStatus.Ok)
                     {
@@ -437,6 +478,10 @@ public sealed partial class Pager
                         EncodeForWrite(f.PageNumber, f.Data, _ebuf!);
                     }
 
+                    AssertMayOverwrite(f.PageNumber);
+
+                    // from here on a rollback must play the journal back, even if this write fails half way
+                    _dbModified = true;
                     if (!Io(ResumeState.SpillWriteDbPage, new IoRequest { Kind = IoKind.Write, File = _dbFile, Offset = (long)(f.PageNumber - 1) * _pageSize, Length = _pageSize, Data = _cipher is null ? f.Data : _ebuf! }))
                     {
                         return PagerStatus.Pending;
@@ -447,7 +492,6 @@ public sealed partial class Pager
                         return FailIo(_comp.Status, $"writing page {f.PageNumber} failed");
                     }
 
-                    _dbModified = true;
                     f.Dirty = false;
                     _dirty.Remove(f);
                     _fileBytes = Math.Max(_fileBytes, (long)f.PageNumber * _pageSize);
@@ -456,6 +500,28 @@ public sealed partial class Pager
                     return PagerStatus.Ok;
                 }
             }
+        }
+    }
+
+    private PagerStatus JournalPageOne()
+    {
+        // The cache is full while spilling, so this read grows it instead of spilling again.
+        _reserving = true;
+        try
+        {
+            PagerStatus s = GetCore(1, GetOptions.None, out PageFrame? one);
+            if (s != PagerStatus.Ok)
+            {
+                return s;
+            }
+
+            s = EnsureJournaled(one!);
+            one!.Pins--;
+            return s;
+        }
+        finally
+        {
+            _reserving = false;
         }
     }
 }
