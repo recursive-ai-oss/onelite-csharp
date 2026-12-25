@@ -14,7 +14,7 @@ public sealed class JournalRetirementFailureTests
 {
     public static IEnumerable<object[]> Cases()
     {
-        foreach (JournalMode journal in new[] { JournalMode.Truncate, JournalMode.Persist })
+        foreach (JournalMode journal in new[] { JournalMode.Delete, JournalMode.Truncate, JournalMode.Persist })
         {
             foreach (SynchronousMode sync in new[] { SynchronousMode.Normal, SynchronousMode.Full, SynchronousMode.Extra })
             {
