@@ -25,12 +25,14 @@ public sealed class WriteAsyncTokenTests : IDisposable
     }
 
     [Theory]
-    [InlineData(JournalMode.Wal, true, false)]
-    [InlineData(JournalMode.Wal, true, true)]
-    [InlineData(JournalMode.Wal, false, false)]
-    [InlineData(JournalMode.Delete, false, false)]
-    [InlineData(JournalMode.Delete, false, true)]
-    public async Task CancelledAtEveryCallTheReportMatchesTheFile(JournalMode mode, bool checkpoint, bool large)
+    [InlineData(JournalMode.Wal, true, false, false)]
+    [InlineData(JournalMode.Wal, true, true, false)]
+    [InlineData(JournalMode.Wal, false, false, false)]
+    [InlineData(JournalMode.Wal, true, false, true)]
+    [InlineData(JournalMode.Wal, false, true, true)]
+    [InlineData(JournalMode.Delete, false, false, false)]
+    [InlineData(JournalMode.Delete, false, true, false)]
+    public async Task CancelledAtEveryCallTheReportMatchesTheFile(JournalMode mode, bool checkpoint, bool large, bool concurrent)
     {
         var start = new MemoryVfs();
         await using (Database db = await Database.OpenAsync("w.db", Options(start, mode), Ct))
@@ -40,8 +42,17 @@ public sealed class WriteAsyncTokenTests : IDisposable
                 "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<400) INSERT INTO t SELECT i, printf('k%04d', i*7%400), printf('%0120d', i) FROM n", Ct);
         }
 
-        string unchanged = await Content(start);
-        MemoryVfs whole = Copy(start);
+        // With BEGIN CONCURRENT another connection commits in the middle of the transaction, so that COMMIT has to replay it on the newer snapshot.
+        string untouched = await Content(start);
+        MemoryVfs begun = start;
+        if (concurrent)
+        {
+            begun = Copy(start);
+            await Other(begun, mode);
+        }
+
+        string unchanged = await Content(begun);
+        MemoryVfs whole = Copy(begun);
         await using (Database db = await Database.OpenAsync("w.db", Options(whole, mode), Ct))
         {
             await db.WriteAsync(tx => Body(tx, large), Ct);
@@ -54,13 +65,20 @@ public sealed class WriteAsyncTokenTests : IDisposable
         }
 
         string savedThenNext = await Content(whole);
-        MemoryVfs only = Copy(start);
+        MemoryVfs only = Copy(begun);
         await using (Database db = await Database.OpenAsync("w.db", Options(only, mode), Ct))
         {
             await db.WriteAsync(Next, Ct);
         }
 
         string nextOnly = await Content(only);
+        MemoryVfs early = Copy(start);
+        await using (Database db = await Database.OpenAsync("w.db", Options(early, mode), Ct))
+        {
+            await db.WriteAsync(Next, Ct);
+        }
+
+        string nextOnUntouched = await Content(early);
 
         int cancelledInCommit = 0;
         int lateSuccess = 0;
@@ -70,7 +88,7 @@ public sealed class WriteAsyncTokenTests : IDisposable
             MemoryVfs mem = Copy(start);
             var vfs = new CancellingVfs(mem);
             using var cts = new CancellationTokenSource();
-            await using Database db = await Database.OpenAsync("w.db", Options(vfs, mode), Ct);
+            await using Database db = await Database.OpenAsync("w.db", Options(vfs, mode, concurrent), Ct);
             await db.ScalarAsync<long>($"SELECT count(*) FROM sqlite_schema", Ct);
             if (checkpoint)
             {
@@ -78,6 +96,7 @@ public sealed class WriteAsyncTokenTests : IDisposable
             }
 
             bool committing = false;
+            bool otherSaved = !concurrent;
             bool success = true;
             vfs.Arm(at, cts);
             try
@@ -86,6 +105,12 @@ public sealed class WriteAsyncTokenTests : IDisposable
                     async tx =>
                     {
                         await Body(tx, large);
+                        if (!otherSaved)
+                        {
+                            await Other(mem, mode);
+                            otherSaved = true;
+                        }
+
                         committing = !cts.IsCancellationRequested;
                     },
                     cts.Token);
@@ -100,7 +125,8 @@ public sealed class WriteAsyncTokenTests : IDisposable
             Assert.True(at < 5000, "the write never ends");
             string where = $"cancelled at call {at}, {(committing ? "in COMMIT" : "before COMMIT")}, reported as {(success ? "saved" : "cancelled")}";
             string now = await Content(mem);
-            Assert.True(now == (success ? saved : unchanged), $"{where}: the file {(now == saved ? "has all of it" : now == unchanged ? "is unchanged" : "has neither state: " + now[..Math.Min(200, now.Length)])}");
+            string before = otherSaved ? unchanged : untouched;
+            Assert.True(now == (success ? saved : before), $"{where}: the file {(now == saved ? "has all of it" : now == before ? "is unchanged" : "has neither state: " + now[..Math.Min(200, now.Length)])}");
             if (reached && committing)
             {
                 cancelledInCommit++;
@@ -109,7 +135,7 @@ public sealed class WriteAsyncTokenTests : IDisposable
 
             // The same database goes on as if nothing had happened.
             await db.WriteAsync(Next, Ct);
-            Assert.True(await Content(mem) == (success ? savedThenNext : nextOnly), where + ": the next write is wrong");
+            Assert.True(await Content(mem) == (success ? savedThenNext : otherSaved ? nextOnly : nextOnUntouched), where + ": the next write is wrong");
         }
 
         Assert.True(cancelledInCommit > 0, "no cancel fell into COMMIT");
@@ -121,7 +147,7 @@ public sealed class WriteAsyncTokenTests : IDisposable
 
     private static async Task Body(WriteTransaction tx, bool large)
     {
-        await tx.ExecuteAsync($"INSERT INTO t(k, v) VALUES({"zz"}, {"hello"})", CancellationToken.None);
+        await tx.ExecuteAsync($"INSERT INTO t VALUES({500}, {"zz"}, {"hello"})", CancellationToken.None);
         await tx.ExecuteAsync($"UPDATE t SET k={"moved"} WHERE id={201}", CancellationToken.None);
         if (large)
         {
@@ -131,9 +157,16 @@ public sealed class WriteAsyncTokenTests : IDisposable
         }
     }
 
-    private static async Task Next(WriteTransaction tx) => await tx.ExecuteAsync($"INSERT INTO t(k, v) VALUES({"next"}, {"write"})", CancellationToken.None);
+    private static async Task Next(WriteTransaction tx) => await tx.ExecuteAsync($"INSERT INTO t VALUES({600}, {"next"}, {"write"})", CancellationToken.None);
 
-    private static DatabaseOptions Options(IVfs vfs, JournalMode mode) => new() { Vfs = vfs, JournalMode = mode, CacheSize = 10 };
+    private static async Task Other(MemoryVfs mem, JournalMode mode)
+    {
+        await using Database db = await Database.OpenAsync("w.db", Options(mem, mode), Ct);
+        await db.WriteAsync(async tx => await tx.ExecuteAsync($"INSERT INTO t VALUES({700}, {"other"}, {"connection"})", CancellationToken.None), Ct);
+    }
+
+    private static DatabaseOptions Options(IVfs vfs, JournalMode mode, bool concurrent = false) =>
+        new() { Vfs = vfs, JournalMode = mode, CacheSize = 10, ConcurrentWrites = concurrent };
 
     private static MemoryVfs Copy(MemoryVfs from)
     {
