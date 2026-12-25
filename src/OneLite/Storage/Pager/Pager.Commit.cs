@@ -98,12 +98,24 @@ public sealed partial class Pager
         return _state == TxState.Write && _wal == null ? CommitWrite() : PagerStatus.Ok;
     }
 
-    /// <summary>Last step of a multi-file commit: retires the journal and drops to SHARED.</summary>
+    // set while FinishCommit runs for a file whose journal names a super-journal that has been deleted: the transaction is committed
+    private bool _pastCommitPoint;
+
+    /// <summary>
+    /// Last step of a multi-file commit: retires the journal and drops to SHARED. The transaction is committed once the super-journal is
+    /// gone, so a journal that cannot be retired is left behind (it names a missing super-journal and is discarded) and is not an error.
+    /// </summary>
     /// <returns>The status.</returns>
     public PagerStatus FinishCommit()
     {
         Guard();
-        return _state == TxState.Write && _wal == null ? CommitFinish() : PagerStatus.Ok;
+        if (_state != TxState.Write || _wal != null)
+        {
+            return PagerStatus.Ok;
+        }
+
+        _pastCommitPoint |= _jTrailerDone;
+        return CommitFinish();
     }
 
     /// <summary>The full path of this pager's journal (the name a super-journal lists).</summary>
@@ -386,7 +398,13 @@ public sealed partial class Pager
                     {
                         // The commit point: the journal stops being valid (atomiccommit §3.11).
                         PagerStatus s = FinalizeJournal(ref _jfile, _jTrailerDone);
-                        if (s != PagerStatus.Ok)
+                        if (s == PagerStatus.Error && _pastCommitPoint)
+                        {
+                            _jfile?.Dispose();
+                            _jfile = null;
+                            _error = null;
+                        }
+                        else if (s != PagerStatus.Ok)
                         {
                             return s;
                         }
