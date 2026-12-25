@@ -85,14 +85,6 @@ public sealed class OldJournalCheckFaultTests
         SpillShapes.Dirty(c, "main", 8);
     }
 
-    private static async Task RunAsync(Connection c, string sql, CancellationToken ct)
-    {
-        using Statement s = c.Prepare(sql);
-        while (await s.StepAsync(ct))
-        {
-        }
-    }
-
     [Theory]
     [MemberData(nameof(Cases))]
     public async Task TheCheckIsNotSkippedWhenTheWorkIsTriedAgain(JournalMode journal, Old old, FaultCall call, bool cancel, bool explicitTransaction)
@@ -115,6 +107,10 @@ public sealed class OldJournalCheckFaultTests
                 CrashHarness.Run(c, "BEGIN IMMEDIATE");
             }
 
+            const string first = "UPDATE t SET g = 9 WHERE id = 1";
+
+            // prepared before the fault is armed: preparing reads the schema on the blocking driver, where there is nothing to cancel
+            using Statement prepared = c.Prepare(first);
             using var cts = new CancellationTokenSource();
             int fired = 0;
             hook.Before = k =>
@@ -136,17 +132,20 @@ public sealed class OldJournalCheckFaultTests
                 }
             };
 
-            const string first = "UPDATE t SET g = 9 WHERE id = 1";
             Exception? error = null;
             try
             {
                 if (cancel)
                 {
-                    await RunAsync(c, first, cts.Token);
+                    while (await prepared.StepAsync(cts.Token))
+                    {
+                    }
                 }
                 else
                 {
-                    CrashHarness.Run(c, first);
+                    while (prepared.Step())
+                    {
+                    }
                 }
             }
             catch (Exception e) when (e is OneLiteException or OperationCanceledException)
