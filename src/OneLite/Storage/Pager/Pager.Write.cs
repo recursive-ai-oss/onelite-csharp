@@ -11,6 +11,10 @@ public sealed partial class Pager
         public uint DbSize;
         public int EntryStart;
 
+        // header fields the pager also holds itself, for when page 1 is not cached
+        public uint LargestRoot;
+        public bool Incremental;
+
         // Frames remember the savepoint that last copied them by this number, not by level: a level is reused by every statement.
         public int Serial;
     }
@@ -677,6 +681,8 @@ public sealed partial class Pager
 
         Savepoint sp = _spObjects.Count > 0 ? _spObjects.Pop() : new Savepoint();
         sp.DbSize = _dbSize;
+        sp.LargestRoot = LargestRootPage;
+        sp.Incremental = _incremental;
         sp.EntryStart = _spEntries.Count;
         sp.Serial = ++_spSerialCounter;
         _sps.Add(sp);
@@ -771,6 +777,8 @@ public sealed partial class Pager
         _spEntries.RemoveRange(sp.EntryStart, _spEntries.Count - sp.EntryStart);
         _sps.RemoveRange(level, _sps.Count - level);
         _dbSize = sp.DbSize;
+        _largestRoot = sp.LargestRoot;
+        _incremental = sp.Incremental;
         _spLevel = level;
         _spCur = sp.Serial;
         int outer = level > 1 ? _sps[level - 2].Serial : 0;
