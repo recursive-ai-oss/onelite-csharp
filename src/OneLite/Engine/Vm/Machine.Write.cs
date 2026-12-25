@@ -694,6 +694,15 @@ internal sealed partial class Machine
                             return RunResult.Pending;
                         }
 
+                        if (s == PagerStatus.Error)
+                        {
+                            // the statement cannot be undone on its own, so the transaction goes
+                            Error = pg.Error;
+                            _fwStmt = false;
+                            _fwWhole = true;
+                            break;
+                        }
+
                         pg.ReleaseSavepoint(_stmtLevel);
                         if (_stmtTempLevel > 0 && _conn.Temp is { } ts)
                         {
@@ -1204,6 +1213,14 @@ internal sealed partial class Machine
                         if (s == PagerStatus.Pending)
                         {
                             return RunResult.Pending;
+                        }
+
+                        if (s == PagerStatus.Error)
+                        {
+                            // half rolled back: undo the whole transaction and report why
+                            _hookErr = pg.Error;
+                            _wstep = 20;
+                            break;
                         }
                     }
 

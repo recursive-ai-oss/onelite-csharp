@@ -808,6 +808,13 @@ public sealed partial class Pager
         while (_rsIdx > sp.EntryStart)
         {
             (uint page, byte[] data) = _spEntries[_rsIdx - 1];
+            if (page > sp.DbSize)
+            {
+                // saved for a savepoint opened inside this one, when the database was larger: the page did not exist at this one
+                _rsIdx--;
+                continue;
+            }
+
             PagerStatus s = GetCore(page, GetOptions.NoContent, out PageFrame? f);
             if (s != PagerStatus.Ok)
             {
