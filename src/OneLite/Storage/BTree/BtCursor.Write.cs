@@ -39,6 +39,7 @@ public sealed partial class BtCursor
     private WOp _wop;
     private int _iph, _icmp;
     private int _dph, _delLevel, _delOvflCount;
+    private bool _delFreed;
     private bool _delPred, _delPredStarted, _underfull;
     private long _delRowid;
     private uint _delOvflNext;
@@ -963,6 +964,7 @@ public sealed partial class BtCursor
                         _delPredStarted = false;
                         _delRowid = ci.Rowid;
                         _delOvflNext = ci.Overflow;
+                        _delFreed = false;
                         _delOvflCount = ci.PayloadSize > ci.Local ? (int)((ci.PayloadSize - ci.Local + _ctx.Usable - 5) / (_ctx.Usable - 4)) : 0;
                         if (_delOvflCount > _src.PageCount)
                         {
@@ -1064,9 +1066,29 @@ public sealed partial class BtCursor
                                 return st;
                             }
 
+                            // Reserve after the read: reading a chain page can evict the freelist pages an earlier reservation cached.
+                            st = _src.Reserve(0, 1);
+                            if (st != BtStatus.Ok)
+                            {
+                                return st;
+                            }
+
                             _src.Free(_delOvflNext);
+                            _delFreed = true;
                             _delOvflNext = next;
                             _delOvflCount--;
+                        }
+
+                        _dph = _delFreed ? 7 : 6;
+                        break;
+                    }
+                case 7:
+                    {
+                        // The frees used up the reservation for the balance that follows, so it is made again.
+                        BtStatus st = ReserveDelete();
+                        if (st != BtStatus.Ok)
+                        {
+                            return st;
                         }
 
                         _dph = 6;

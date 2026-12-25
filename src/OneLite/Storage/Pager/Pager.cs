@@ -218,7 +218,7 @@ public sealed partial class Pager : IDisposable, IAsyncDisposable
     public void SetCacheSize(int size)
     {
         _cacheLimitSetting = size;
-        if (!_disposed && Idle && _frames.Count > CacheLimitPages)
+        if (!_disposed && Idle && _state != TxState.Write && _frames.Count > CacheLimitPages)
         {
             DropFrames(CacheLimitPages, CacheLimitPages);
         }

@@ -27,16 +27,14 @@ public sealed partial class Pager
     /// <summary><c>PRAGMA shrink_memory</c>: gives back every page buffer that is not in use.</summary>
     internal void ShrinkMemory()
     {
-        if (_disposed || !Idle)
+        // Inside a write transaction nothing is dropped: its end trims the cache.
+        if (_disposed || !Idle || _state == TxState.Write)
         {
             return;
         }
 
         DropFrames(keepCached: 0, keepTotal: 0);
-        if (_state != TxState.Write)
-        {
-            ReleaseWriteBuffers(keepBytes: 0);
-        }
+        ReleaseWriteBuffers(keepBytes: 0);
     }
 
     // After a transaction or a read has ended, and after cache_size changed: nothing happens while the cache is within its limit and the slack.
@@ -64,7 +62,7 @@ public sealed partial class Pager
     private bool Idle => !_pending && !_hasComp && _getFrame == null && _spStep == 0 && _wsStep == 0 && !_reserving && !_avActive;
 
     // Evicts clean, unpinned pages down to keepCached (those not used lately first), then lets go of the free frames beyond keepTotal. A pinned or
-    // dirty page stays, and inside a write transaction so do the free frames its reserve calls set aside.
+    // dirty page stays. Never called inside a write transaction.
     private void DropFrames(int keepCached, int keepTotal)
     {
         int cached = 0;
@@ -89,7 +87,7 @@ public sealed partial class Pager
             }
         }
 
-        int free = Math.Max(_state == TxState.Write ? _rsvFrames : 0, keepTotal - cached);
+        int free = keepTotal - cached;
         _freeFrames.Clear();
         int kept = 0;
         for (int i = 0; i < _frames.Count; i++)

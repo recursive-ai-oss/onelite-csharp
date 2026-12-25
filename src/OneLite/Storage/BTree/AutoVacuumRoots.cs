@@ -514,12 +514,6 @@ internal static class AutoVacuumRoots
                 }
             }
 
-            s = src.Reserve(0, 1);
-            if (s != BtStatus.Ok)
-            {
-                return s;
-            }
-
             if (pins.B == null)
             {
                 s = Get(src, r, out PageHandle? got);
@@ -533,6 +527,13 @@ internal static class AutoVacuumRoots
 
             PageHandle rp = pins.B!;
             s = Check(src, src.MakeWritable(rp));
+            if (s != BtStatus.Ok)
+            {
+                return s;
+            }
+
+            // Last, so that no read after it can evict what it cached.
+            s = src.Reserve(0, 1);
             if (s != BtStatus.Ok)
             {
                 return s;

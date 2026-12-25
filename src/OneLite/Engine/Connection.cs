@@ -296,50 +296,8 @@ public sealed partial class Database : IDisposable, IAsyncDisposable
         return (po, vfs, busy);
     }
 
-    // A shared in-memory database is let go once this Database is disposed and its last connection has closed.
-    private readonly Lock _sharing = new();
-    private int _sharers;
-    private bool _disposedShared;
-
-    private void LeaveShared(bool database)
-    {
-        // A URI can ask for a shared cache over a file too; only an in-memory database has storage to let go.
-        if (!(_memory && _memoryShared))
-        {
-            return;
-        }
-
-        lock (_sharing)
-        {
-            if (database)
-            {
-                _disposedShared = true;
-            }
-            else
-            {
-                _sharers--;
-            }
-
-            if (_disposedShared && _sharers == 0)
-            {
-                ((MemoryVfs)_vfs).Clear();
-            }
-        }
-    }
-
     private Connection Wrap(StorageEngine engine, IVfs vfs, BusyPolicy busy)
     {
-        Action? closed = null;
-        if (_memory && _memoryShared)
-        {
-            lock (_sharing)
-            {
-                _sharers++;
-            }
-
-            closed = () => LeaveShared(database: false);
-        }
-
         return new Connection(engine)
         {
             ForeignKeysEnabled = _options.ForeignKeys,
@@ -347,7 +305,6 @@ public sealed partial class Database : IDisposable, IAsyncDisposable
             OpenedReadOnly = _readOnly,
             Busy = busy,
             SortVfs = vfs,
-            Closed = closed,
 
             SortMemoryLimit = SortBudget(_options.CacheSize),
         };
@@ -364,19 +321,11 @@ public sealed partial class Database : IDisposable, IAsyncDisposable
     }
 
     /// <summary>Closes the connection the happy-path methods use, if there is one. Connections from <see cref="Connect"/> belong to the caller.</summary>
-    public void Dispose()
-    {
-        DisposePrimary();
-        LeaveShared(database: true);
-    }
+    public void Dispose() => DisposePrimary();
 
     /// <summary>Closes the happy-path connection, rolling back an open transaction.</summary>
     /// <returns>A task that completes when the connection is closed.</returns>
-    public async ValueTask DisposeAsync()
-    {
-        await DisposePrimaryAsync().ConfigureAwait(false);
-        LeaveShared(database: true);
-    }
+    public ValueTask DisposeAsync() => DisposePrimaryAsync();
 }
 
 /// <summary>
@@ -1473,12 +1422,7 @@ public sealed partial class Connection : IDisposable, IAsyncDisposable
             own.Clear();
         }
 
-        Closed?.Invoke();
-        Closed = null;
     }
-
-    /// <summary>Told once when the connection has closed.</summary>
-    internal Action? Closed { get; set; }
 
     /// <summary>Closes the connection after finalizing its statements. Releases the file lock.</summary>
     public void Dispose()

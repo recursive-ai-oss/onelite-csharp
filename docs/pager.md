@@ -87,11 +87,11 @@ A free leaf below the final size that nothing moved into, or a page the pointer 
 `cache_size` is a soft limit: pinned pages, dirty pages that cannot be spilled and the frames a reserve call sets aside grow the cache past it. It is brought back:
 
 * when a transaction or a read ends (`Commit`, `Rollback`, `EndRead`): clean, unpinned pages are evicted down to `cache_size`, those not used lately first. Up to 512 KiB of spare frames (at least 4 pages, never more than the cache itself) may stay beyond it, so that the next small transaction does not allocate; nothing is done while the cache is within that bound. Buffers no larger than the cache (or 1 MiB, if that is more) stay for the next transaction: the journal buffer here, and in the engine those of a compiled statement kept for reuse. A larger `cache_size` therefore keeps what repeated large transactions use.
-* when `cache_size` is lowered: down to the new size, with no spare.
-* on `PRAGMA shrink_memory` (pragma.html): every page of every database of the connection that is not pinned or dirty, the write buffers outside a write transaction, and the compiled statements kept for reuse.
-* on `Dispose`: all frames, page copies, buffers and the wal-index reference, whoever still holds the pager. Decrypted pages are zeroed before they are dropped. A private in-memory database's storage is emptied when its connection closes; a shared-cache one when its `Database` is disposed and its last connection has closed.
+* when `cache_size` is lowered: down to the new size, with no spare; inside a write transaction, at its end.
+* on `PRAGMA shrink_memory` (pragma.html), outside a write transaction (inside one only the compiled statements go): every page of every database of the connection that is not pinned or dirty, the write buffers, and the compiled statements kept for reuse.
+* on `Dispose`: all frames, page copies, buffers and the wal-index reference, whoever still holds the pager. Decrypted pages are zeroed before they are dropped. A private in-memory database's storage is emptied when its connection closes; a shared-cache one stays as long as its storage is referenced, so a later `Connect` finds the data.
 
-A page is never dropped while pinned or dirty, or while a multi-call operation (a read in flight, a spill, a reserve, an auto-vacuum pass) is half way through.
+No page is dropped inside a write transaction: a reserve call keeps the pages its effect will need cached but not pinned. Outside one, a page is never dropped while pinned or dirty, or while a multi-call operation (a read in flight, a spill, a reserve, an auto-vacuum pass) is half way through.
 
 ## The WAL seam
 

@@ -324,6 +324,7 @@ internal sealed partial class Machine
     {
         _writing = false;
         DropTransient();
+        ScrubAtEnd();
         foreach (VmCursor c in _cur)
         {
             c.Bt?.Dispose();
@@ -351,6 +352,7 @@ internal sealed partial class Machine
     {
         _writing = false;
         DropTransient();
+        ScrubAtEnd();
         // Nothing of the finished run's rows stays with the parked program.
         Array.Clear(R);
         Array.Clear(_wins);
@@ -433,9 +435,19 @@ internal sealed partial class Machine
         Rewind();
     }
 
+    // Only the statement's own machine: a trigger's or subquery's is closed for every row, inside a run that is still using the buffers.
+    private void ScrubAtEnd()
+    {
+        if (_owner is not null)
+        {
+            JsonScratch.Scrub();
+        }
+    }
+
     internal void ReleaseForReset()
     {
         DropTransient();
+        ScrubAtEnd();
         foreach (VmCursor c in _cur)
         {
             c.Bt?.Reset();
@@ -455,7 +467,8 @@ internal sealed partial class Machine
 
     // ------------------------------------------------------------------ the loop
 
-    // The per-thread context of the program that is running. It is restored, not cleared: a function, trigger or virtual table can run a statement
+    // The per-thread context of the program that is running. A run inside another restores the outer one. The blob encoding of a top-level run
+    // stays, since its caller reads the columns after it returns. A function, trigger or virtual table can run a statement
     // inside this one, and nothing on the thread may keep a connection or a value alive once the run returns.
     internal RunResult Run()
     {
@@ -464,16 +477,26 @@ internal sealed partial class Machine
         using Planning.Compiler.ThreadOwner compiling = Planning.Compiler.KeepOwner();
         Values.BlobEncoding = _enc;
         Scalar.Connection = _conn;
+        bool more = false;
         try
         {
-            return RunSteps();
+            RunResult result = RunSteps();
+            more = result is RunResult.Row or RunResult.Pending;
+            return result;
         }
         finally
         {
             Scalar.Connection = outer;
-            Values.BlobEncoding = outerEncoding;
             JsonCache.Clear();
-            JsonScratch.Scrub();
+            if (outer is not null)
+            {
+                Values.BlobEncoding = outerEncoding;
+            }
+            else if (!more)
+            {
+                // The statement has finished. While it still has rows the buffers stay, so that they are not allocated again for each row.
+                JsonScratch.Scrub();
+            }
         }
     }
 

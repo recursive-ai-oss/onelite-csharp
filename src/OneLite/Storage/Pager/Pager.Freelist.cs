@@ -704,7 +704,8 @@ public sealed partial class Pager
                     break;
                 case 2:
                 {
-                    long need = (long)_rsvRecords * RecordSize + 3L * _jSector;
+                    // Only pages the database had when the transaction began are journaled, each once, so no more records than that can follow.
+                    long need = Math.Min(_rsvRecords, (long)_origSize) * RecordSize + 3L * _jSector;
                     if (_jbuf.Length - _jbufLen < need)
                     {
                         PagerStatus s = FlushJournalBuffer();

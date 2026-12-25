@@ -343,19 +343,17 @@ public sealed class PageCacheReleaseTests : IDisposable
     }
 
     [Fact]
-    public void ASharedInMemoryDatabaseStaysUntilTheDatabaseAndItsLastConnectionAreClosed()
+    public void ASharedInMemoryDatabaseKeepsItsDataForALaterConnection()
     {
         var db = Database.Open("file:shared-release?mode=memory&cache=shared");
-        Connection a = db.Connect();
-        Connection b = db.Connect();
-        Run(a, "create table t(x)");
-        var storage = (Storage.Vfs.MemoryVfs)a.SortVfs!;
-        a.Dispose();
+        using (Connection a = db.Connect())
+        {
+            Run(a, "create table t(x)");
+        }
+
         db.Dispose();
-        Assert.Equal(0, Number(b, "select count(*) from t"));
-        Assert.NotNull(storage.Export("memory.db"));
-        b.Dispose();
-        Assert.Null(storage.Export("memory.db"));
+        using Connection b = db.Connect();
+        Assert.Equal(1, Number(b, "select count(*) from sqlite_schema"));
     }
 }
 

@@ -202,12 +202,6 @@ public sealed class TreeEraser
                                 throw OneLiteException.Corrupt(page.Number, "overflow chain ends early");
                             }
 
-                            s = _src.Reserve(0, 1);
-                            if (s != BtStatus.Ok)
-                            {
-                                return s;
-                            }
-
                             s = Get(_ovfNext, out PageHandle? op);
                             if (s != BtStatus.Ok)
                             {
@@ -217,6 +211,13 @@ public sealed class TreeEraser
                             uint next = Pg.U32(op!.Data, 0);
                             _src.Release(op);
                             s = _src.ReservePtrmap(_ovfNext);
+                            if (s != BtStatus.Ok)
+                            {
+                                return s;
+                            }
+
+                            // Reserve after the read: reading a chain page can evict the freelist pages an earlier reservation cached.
+                            s = _src.Reserve(0, 1);
                             if (s != BtStatus.Ok)
                             {
                                 return s;
