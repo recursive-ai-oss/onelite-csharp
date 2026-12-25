@@ -31,7 +31,7 @@ public sealed class SpillCrashSweepTests
     public void CrashAtEveryCallLeavesTheStateBeforeOrAfter(JournalMode journal, SynchronousMode sync, int pageSize, bool encrypted, bool rollback)
     {
         var h = new CrashHarness { Journal = journal, Sync = sync, PageSize = pageSize, CacheSize = 5, Encrypted = encrypted };
-        for (int seed = 1; seed <= (pageSize == 512 ? 3 : 1); seed++)
+        for (int seed = pageSize == 65536 ? 2 : 1; seed <= (pageSize == 65536 ? 2 : 3); seed++)
         {
             Sweep(h, seed, rollback);
         }

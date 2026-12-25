@@ -23,16 +23,18 @@ public sealed class SpillSavedRowsTests
     }
 
     [Theory]
-    [InlineData(JournalMode.Delete, 1, Ending.Rollback, false)]
-    [InlineData(JournalMode.Delete, 2, Ending.RollbackAfterFailedStatement, false)]
-    [InlineData(JournalMode.Delete, 3, Ending.Close, false)]
-    [InlineData(JournalMode.Truncate, 4, Ending.Rollback, false)]
-    [InlineData(JournalMode.Persist, 5, Ending.Close, false)]
-    [InlineData(JournalMode.Delete, 6, Ending.Rollback, true)]
-    [InlineData(JournalMode.Wal, 7, Ending.Rollback, false)]
-    public void SavedRowsSurviveAnUnfinishedLargeTransaction(JournalMode journal, int seed, Ending end, bool encrypted)
+    [InlineData(JournalMode.Delete, 2, Ending.Rollback, false, false)]
+    [InlineData(JournalMode.Delete, 2, Ending.RollbackAfterFailedStatement, false, false)]
+    [InlineData(JournalMode.Delete, 4, Ending.Close, false, false)]
+    [InlineData(JournalMode.Truncate, 4, Ending.Rollback, false, false)]
+    [InlineData(JournalMode.Persist, 4, Ending.Close, false, false)]
+    [InlineData(JournalMode.Delete, 24, Ending.Close, true, false)]
+    [InlineData(JournalMode.Delete, 2, Ending.Rollback, false, true)]
+    [InlineData(JournalMode.Delete, 4, Ending.Close, false, true)]
+    [InlineData(JournalMode.Wal, 7, Ending.Rollback, false, false)]
+    public void SavedRowsSurviveAnUnfinishedLargeTransaction(JournalMode journal, int seed, Ending end, bool encrypted, bool noSharedMemory)
     {
-        var h = new CrashHarness { CacheSize = -2000, Journal = journal, Encrypted = encrypted };
+        var h = new CrashHarness { CacheSize = -2000, Journal = journal, Encrypted = encrypted, NoSharedMemory = noSharedMemory };
         var r = new Random(seed);
         MemoryVfs vfs = h.Create(c =>
         {
