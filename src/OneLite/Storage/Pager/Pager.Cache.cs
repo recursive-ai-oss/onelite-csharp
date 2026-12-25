@@ -152,6 +152,15 @@ public sealed partial class Pager
                     Array.Clear(_cbuf!, got, _pageSize - got);
                 }
 
+                // Recovery can leave a free page that was never journaled as zeros, which no key authenticates. A rekey leaves such a page
+                // as it is, with no frame: it holds nothing under either key, and reading it fails the same way before and after.
+                if (_rkStep != 0 && f.PageNumber == _rkPage && !_cbuf.AsSpan(0, _pageSize).ContainsAnyExcept((byte)0))
+                {
+                    ReleaseLoading(f);
+                    frame = null;
+                    return PagerStatus.Ok;
+                }
+
                 PagerStatus d = DecodeStored(f.PageNumber, f.Data);
                 if (d != PagerStatus.Ok)
                 {

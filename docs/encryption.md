@@ -32,6 +32,7 @@ For page size `P` and reserve `R` (`R = 16 + hmacSize`, rounded up to a multiple
   database overwritten by zeros or by random bytes, the shell's `cipher_integrity_check` reports "HMAC verification failed for page N" for both, a zeroed free-list trunk or table
   root is "unable to get the page" or malformed exactly as with random bytes, and `VACUUM` fails the same way. There is no zero-page exemption. A page past the end of the file is
   not a page of the file: the pager reads it as zeros without calling the codec, which is what SQLite does for a short file.
+- **A rekey leaves an all-zero page as it is.** Recovery of an auto-vacuum database can bring back a free page that had no journal record as zeros. Rewriting it is not needed (it holds nothing), and it fails its MAC under the new key as it did under the old, so damage to a page in use is not hidden.
 - The MAC is checked first, in constant time (`CryptographicOperations.FixedTimeEquals`), before anything is decrypted. The page number is part of the MAC, so
   pages cannot be swapped.
 

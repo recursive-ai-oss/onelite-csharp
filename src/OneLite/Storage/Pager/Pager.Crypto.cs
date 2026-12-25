@@ -333,6 +333,12 @@ public sealed partial class Pager
                     return g;
                 }
 
+                if (f is null)
+                {
+                    _rkPage++;
+                    continue;
+                }
+
                 _rkFrame = f;
             }
 

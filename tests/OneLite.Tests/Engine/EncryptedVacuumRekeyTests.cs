@@ -5,7 +5,8 @@ namespace RecursiveAI.OneLite.Tests.Engine;
 
 /// <summary>
 /// An encrypted auto-vacuum database, stopped while a transaction that cuts the file short commits, recovered and then given a new key.
-/// Free pages that were cut off are not journaled, so recovery brings their places back as zeros, which no key can authenticate.
+/// Free pages that were cut off are not journaled, so recovery brings their places back as zeros, which no key can authenticate. The rekey
+/// leaves those as they are.
 /// </summary>
 public sealed class EncryptedVacuumRekeyTests
 {
