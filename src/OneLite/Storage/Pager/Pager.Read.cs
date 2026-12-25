@@ -810,7 +810,7 @@ public sealed partial class Pager
                     break;
                 default:
                 {
-                    PagerStatus s = FinalizeJournal(ref journal);
+                    PagerStatus s = FinalizeJournal(ref journal, _jTrailerDone || _pbSuper != null);
                     if (s != PagerStatus.Ok)
                     {
                         return s;
